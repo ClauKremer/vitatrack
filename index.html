@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="VitaTrack" />
@@ -12,23 +12,39 @@
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { background: #0f1923; font-family: Georgia, serif; -webkit-tap-highlight-color: transparent; }
     input[type=date]::-webkit-calendar-picker-indicator { filter: invert(0.7); }
-    ::-webkit-scrollbar { width: 4px; height: 4px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #2d5a2d; border-radius: 4px; }
+    ::-webkit-scrollbar { width: 4px; } ::-webkit-scrollbar-thumb { background: #2d5a2d; border-radius: 4px; }
     select option { background: #1a2d1a; color: #c8f0c8; }
+    #loading { display:flex; flex-direction:column; align-items:center; justify-content:center; height:100vh; color:#7dce7d; font-family:Georgia,serif; gap:16px; }
+    #error { display:none; padding:20px; color:#ff9a7d; background:#1a0a0a; margin:20px; border-radius:12px; font-size:13px; }
   </style>
 </head>
 <body>
-  <div id="root"></div>
+  <div id="loading">
+    <div style="font-size:48px">🌱</div>
+    <div style="font-size:20px;font-weight:bold">VitaTrack</div>
+    <div style="font-size:13px;color:#4a7a4a">Carregando...</div>
+  </div>
+  <div id="error"></div>
+  <div id="root" style="display:none"></div>
 
-  <!-- React + Babel -->
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script>
+    window.onerror = function(msg, src, line, col, err) {
+      document.getElementById('loading').style.display = 'none';
+      var e = document.getElementById('error');
+      e.style.display = 'block';
+      e.innerHTML = '<strong>Erro:</strong> ' + msg + '<br>Linha: ' + line;
+    };
+  </script>
 
-  <script type="text/babel" data-presets="react">
+  <!-- React 18 -->
+  <script crossorigin src="https://unpkg.com/react@18.2.0/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js"></script>
+
+  <!-- Babel Standalone -->
+  <script src="https://unpkg.com/@babel/standalone@7.23.6/babel.min.js"></script>
+
+  <script type="text/babel" data-type="module">
     const { useState, useEffect, useRef } = React;
-
 
 
 // ─── FIREBASE CONFIG ────────────────────────────────────────
@@ -1461,7 +1477,10 @@ export default function App() {
 }
 
 
-    const root = ReactDOM.createRoot(document.getElementById('root'));
+    const domNode = document.getElementById('root');
+    document.getElementById('loading').style.display = 'none';
+    domNode.style.display = 'block';
+    const root = ReactDOM.createRoot(domNode);
     root.render(React.createElement(App));
   </script>
 </body>
