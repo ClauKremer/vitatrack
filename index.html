@@ -19,50 +19,30 @@
 </head>
 <body>
   <div id="loading">
-    <div style="font-size:48px">🌱</div>
+    <div style="font-size:48px">&#127807;</div>
     <div style="font-size:20px;font-weight:bold;font-family:Georgia,serif">VitaTrack</div>
     <div style="font-size:13px;color:#4a7a4a;font-family:Georgia,serif">Carregando...</div>
   </div>
   <div id="root"></div>
-
   <script>
-// Step 1: load React
-function loadScript(src, cb) {
-  var s = document.createElement('script');
-  s.src = src;
-  s.crossOrigin = 'anonymous';
-  s.onload = cb;
-  s.onerror = function() { 
-    document.getElementById('loading').innerHTML = '<div style="color:#ff9a7d;padding:20px;font-family:Georgia,serif">❌ Erro ao carregar. Verifique sua conexão e recarregue a página.</div>';
-  };
-  document.head.appendChild(s);
-}
-
-loadScript('https://unpkg.com/react@18.2.0/umd/react.production.min.js', function() {
-  loadScript('https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js', function() {
-    loadScript('https://unpkg.com/@babel/standalone@7.23.6/babel.min.js', function() {
-      try {
-        var appCode = document.getElementById('app-source').textContent;
-        var compiled = Babel.transform(appCode, {
-          presets: ['react'],
-          plugins: []
-        }).code;
-        
-        var fn = new Function('React', 'ReactDOM', compiled + '\nreturn App;');
-        var App = fn(React, ReactDOM);
-        
-        document.getElementById('loading').style.display = 'none';
-        var root = ReactDOM.createRoot(document.getElementById('root'));
-        root.render(React.createElement(App));
-      } catch(e) {
-        document.getElementById('loading').innerHTML = 
-          '<div style="color:#ff9a7d;padding:20px;font-family:Georgia,serif;font-size:13px">❌ Erro: ' + e.message + '</div>';
+function loadScript(src,cb){var s=document.createElement('script');s.src=src;s.crossOrigin='anonymous';s.onload=cb;s.onerror=function(){document.getElementById('loading').innerHTML='<div style="color:#ff9a7d;padding:20px">Erro ao carregar. Verifique sua conexao.</div>';};document.head.appendChild(s);}
+loadScript('https://unpkg.com/react@18.2.0/umd/react.production.min.js',function(){
+  loadScript('https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js',function(){
+    loadScript('https://unpkg.com/@babel/standalone@7.23.6/babel.min.js',function(){
+      try{
+        var code=document.getElementById('app-source').textContent;
+        var compiled=Babel.transform(code,{presets:['react']}).code;
+        var fn=new Function('React','ReactDOM',compiled+'\nreturn App;');
+        var App=fn(React,ReactDOM);
+        document.getElementById('loading').style.display='none';
+        ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+      }catch(e){
+        document.getElementById('loading').innerHTML='<div style="color:#ff9a7d;padding:20px;font-size:12px;white-space:pre-wrap">Erro: '+e.message+'</div>';
       }
     });
   });
 });
   </script>
-
   <script id="app-source" type="text/plain">
 const { useState, useEffect, useRef } = React;
 
@@ -1280,31 +1260,6 @@ export default function App() {
         {tab === 10 && (
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
 
-            <Card title="☁️ Sincronização na Nuvem (Firebase)">
-              <div style={{ fontSize: 13, color: "#8ab08a", lineHeight: 1.7, marginBottom: 12 }}>
-                Para nunca mais perder dados no iPhone, configure o Firebase. Seus dados ficam salvos na nuvem automaticamente e acessíveis em qualquer dispositivo.
-              </div>
-              <div style={{ background: "rgba(125,206,125,0.07)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 10, padding: "12px 14px", marginBottom: 14 }}>
-                <div style={{ fontSize: 12, color: "#5ab55a", fontWeight: "bold", marginBottom: 8 }}>📋 Como configurar (gratuito):</div>
-                {[
-                  "Acesse console.firebase.google.com e crie o projeto "VitaTrack"",
-                  "Em Authentication → Primeiros passos → ative o provedor Google",
-                  "Clique no ícone </> (Web) para registrar o app e copie o firebaseConfig",
-                  "Em Firestore Database → Criar banco de dados → modo produção",
-                  "No código do app, substitua os valores COLE_AQUI pelo seu firebaseConfig",
-                  "Recarregue o app e use o botão 🔐 Login Google para entrar",
-                ].map((step, i) => (
-                  <div key={i} style={{ display: "flex", gap: 10, padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
-                    <span style={{ color: "#f0c070", minWidth: 18, fontSize: 12 }}>{i+1}.</span>
-                    <span style={{ fontSize: 12, color: "#8ab08a" }}>{step}</span>
-                  </div>
-                ))}
-              </div>
-              <div style={{ fontSize: 12, color: "#4a6a4a", fontStyle: "italic" }}>
-                💡 Enquanto não configurar, use o backup manual abaixo — exporte toda semana!
-              </div>
-            </Card>
-
             {backupMsg && (
               <div style={{ background: backupMsg.startsWith("✅") ? "rgba(125,206,125,0.15)" : "rgba(255,100,80,0.15)", border: `1px solid ${backupMsg.startsWith("✅") ? "rgba(125,206,125,0.4)" : "rgba(255,100,80,0.4)"}`, borderRadius: 12, padding: "12px 16px", fontSize: 14, color: backupMsg.startsWith("✅") ? "#7dce7d" : "#ff9a7d", textAlign: "center" }}>
                 {backupMsg}
@@ -1411,7 +1366,7 @@ export default function App() {
             </Card>
 
             <Card title="💡 Dicas de Backup">
-              {["Faça backup ao menos 1x por semana para não perder dados.", "Salve no Google Drive ou iCloud para acesso de qualquer dispositivo.", "Dê nomes claros aos arquivos: vitatrack_backup_02-03-2026.json", "Se trocar de dispositivo, exporte aqui e importe no novo aparelho.", "⚠️ O Safari no iPhone pode limpar o cache automaticamente — configure o Firebase ou faça backup semanal!"].map((d, i) => (
+              {["Faça backup ao menos 1x por semana para não perder dados.", "Salve no Google Drive ou iCloud para acesso de qualquer dispositivo.", "Dê nomes claros aos arquivos: vitatrack_backup_02-03-2026.json", "Se trocar de dispositivo, exporte aqui e importe no novo aparelho.", "O Safari no iPhone pode limpar o cache automaticamente - configure o Firebase ou faca backup semanal!"].map((d, i) => (
                 <div key={i} style={{ display: "flex", gap: 10, padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
                   <span style={{ color: "#7dce7d" }}>→</span>
                   <span style={{ fontSize: 13, color: "#8ab08a" }}>{d}</span>
