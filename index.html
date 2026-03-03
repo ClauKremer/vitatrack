@@ -1,0 +1,1468 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="VitaTrack" />
+  <meta name="theme-color" content="#0f1923" />
+  <title>🌱 VitaTrack</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0f1923; font-family: Georgia, serif; -webkit-tap-highlight-color: transparent; }
+    input[type=date]::-webkit-calendar-picker-indicator { filter: invert(0.7); }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #2d5a2d; border-radius: 4px; }
+    select option { background: #1a2d1a; color: #c8f0c8; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- React + Babel -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useEffect, useRef } = React;
+
+
+
+// ─── FIREBASE CONFIG ────────────────────────────────────────
+const firebaseConfig = {
+  apiKey:            "AIzaSyB87BvdxvQ6Tp5y-TZ3dATHJMz67Z4t5ik",
+  authDomain:        "vitatrack-112fd.firebaseapp.com",
+  projectId:         "vitatrack-112fd",
+  storageBucket:     "vitatrack-112fd.firebasestorage.app",
+  messagingSenderId: "649382727610",
+  appId:             "1:649382727610:web:7fe22746b54d29afdd5783",
+};
+
+let _fbApp, _fbAuth, _fbDb;
+function getFirebase() {
+  if (_fbApp) return { auth: _fbAuth, db: _fbDb };
+  try {
+    if (!window._fb_app) return null;
+    _fbApp  = window._fb_app.initializeApp(firebaseConfig);
+    _fbAuth = window._fb_auth.getAuth(_fbApp);
+    _fbDb   = window._fb_fs.getFirestore(_fbApp);
+    return { auth: _fbAuth, db: _fbDb };
+  } catch(e) { console.error("Firebase init:", e); return null; }
+}
+function loadFirebaseSDKs(cb) {
+  const sdks = [
+    ["_fb_app",  "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js"],
+    ["_fb_auth", "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"],
+    ["_fb_fs",   "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js"],
+  ];
+  let done = 0;
+  const check = () => { done++; if (done === sdks.length) cb(); };
+  sdks.forEach(([key, url]) => {
+    if (window[key]) { check(); return; }
+    const s = document.createElement("script");
+    s.type = "module";
+    s.textContent = `import * as m from '${url}'; window['${key}']=m; window.dispatchEvent(new Event('_fb_loaded'));`;
+    document.head.appendChild(s);
+    window.addEventListener("_fb_loaded", function h() {
+      if (window._fb_app && window._fb_auth && window._fb_fs) {
+        window.removeEventListener("_fb_loaded", h); cb();
+      }
+    });
+  });
+}
+
+const STORAGE_KEY = "vitatrack_claudia_v2";
+
+const defaultData = {
+  profile: { nome: "Claudia", peso_atual: "", peso_meta: "70", altura: "", idade: "57" },
+  registros_peso: [],
+  agua_hoje: 0,
+  agua_meta: 8,
+  refeicoes: [],
+  habitos: { dormiu_bem: false, estresse_baixo: false, sem_processados: false, proteina_primeira: false },
+  anotacoes: [],
+  pressao: [],
+  medidas: [],
+  compras_marcadas: {},
+  ultima_compra: null,
+  historico_compras: [],
+};
+
+// ─── DATA ──────────────────────────────────────────────────
+
+const DICAS = [
+  "Coma proteína e gordura PRIMEIRO em cada refeição — reduza o pico glicêmico!",
+  "Meta de proteína: 1,8 a 2g por kg de peso corporal por dia.",
+  "Músculo queima gordura. Força é prioridade na pós-menopausa.",
+  "Água com sal integral: 1 pitadinha por litro melhora a hidratação real.",
+  "Café ou chimarrão 30 min antes da caminhada potencializa a queima de gordura.",
+  "80% consistência, 20% flexibilidade — é isso que funciona a longo prazo.",
+  "Dormir mal engorda — uma noite ruim eleva cortisol e aumenta a fome.",
+  "Sol entre 10h-15h, 15-20 min com pele exposta = vitamina D natural.",
+  "Castanha-do-pará: máximo 2 unidades/dia — selênio para a tireoide.",
+  "Coma carboidrato por ÚLTIMO na refeição — proteína e gordura antes.",
+  "Queijos curados têm K2, essencial para os ossos na pós-menopausa.",
+  "Prefira frutas inteiras — nunca em suco. A fibra faz toda a diferença.",
+];
+
+const RECEITAS = [
+  {
+    cat: "🟢 Crocantes",
+    items: [
+      { nome: "Chips de Couve", tempo: "20 min", porcao: "2 porções", calorias: "~80 kcal", ingredientes: ["1 maço de couve manteiga", "2 col. sopa de azeite extra virgem", "Sal integral a gosto", "Opcional: páprica defumada, alho em pó, parmesão ralado"], preparo: "Pré-aqueça o forno a 150°C. Lave as folhas e seque MUITO BEM. Retire o talo central e rasgue em pedaços. Misture com azeite e sal. Espalhe numa assadeira sem sobrepor. Forno por 15-20 min. Saem moles e ficam crocantes ao esfriar — aguarde 5 min.", dica: "Qualquer umidade e ficam murchas. Temperatura baixa é o segredo!" },
+      { nome: "Chips de Abobrinha", tempo: "35 min", porcao: "2 porções", calorias: "~60 kcal", ingredientes: ["1 abobrinha italiana grande", "Azeite extra virgem para pincelar", "Sal integral, páprica ou orégano", "Opcional: parmesão ralado"], preparo: "Forno: 120°C. Fatie bem fininho — quanto mais fina, mais crocante. Papel manteiga, sem sobrepor. Pincele com azeite. 25-35 min, verifique na metade.\nAirfryer: 180°C por 8-12 min, vire na metade.", dica: "Parmesão por cima transforma completamente o sabor!" },
+    ]
+  },
+  {
+    cat: "🟡 Proteicos",
+    items: [
+      { nome: "Ovos Mexidos na Manteiga", tempo: "5 min", porcao: "1 porção", calorias: "~280 kcal", ingredientes: ["3 ovos caipiras", "1 col. sopa de manteiga", "Sal integral, pimenta, cúrcuma", "Opcional: ciboulette, salsinha"], preparo: "Bata os ovos levemente com garfo. Frigideira fogo BAIXO com manteiga. Mexa lentamente com espátula de silicone. Retire antes de parecer completamente pronto — o calor residual termina.", dica: "Fogo baixo e paciência são o segredo dos melhores ovos mexidos." },
+      { nome: "Omelete com Queijo Canastra", tempo: "8 min", porcao: "1 porção", calorias: "~320 kcal", ingredientes: ["2 a 3 ovos", "1 col. sopa de manteiga ou azeite", "2 fatias de queijo canastra curado", "Recheio: tomate, frango desfiado, espinafre ou abobrinha"], preparo: "Bata ovos com sal e pimenta. Frigideira fogo médio com manteiga. Despeje os ovos, deixe firmar nas bordas. Coloque recheio e queijo em metade, dobre e aguarde 1 minuto.", dica: "Queijo canastra curado derrete perfeitamente e tem menos lactose." },
+      { nome: "Patê de Atum com Pepino", tempo: "5 min", porcao: "2 porções", calorias: "~180 kcal", ingredientes: ["1 lata atum em água escorrido", "2 col. sopa cream cheese ou iogurte grego", "Suco de meio limão, sal, pimenta, ervas", "1 pepino japonês fatiado"], preparo: "Misture o atum com cream cheese e limão. Tempere a gosto. Sirva sobre rodelas de pepino como base.", dica: "Ótimo lanche proteico de preparo zero. Pode fazer em lote e guardar 2 dias." },
+      { nome: "Ovos Recheados com Azeite", tempo: "15 min", porcao: "2 porções", calorias: "~160 kcal", ingredientes: ["2 ovos cozidos", "1 col. chá de azeite extra virgem", "1 col. chá de mostarda Dijon", "Sal, pimenta, páprica defumada"], preparo: "Cozinhe ovos 10 min, esfrie, descasque e corte ao meio. Retire as gemas e amasse com azeite, mostarda, sal e pimenta. Recheie as claras. Polvilhe páprica.", dica: "Prepare os ovos no início da semana e monte na hora." },
+      { nome: "Ovos Cozidos em Lote", tempo: "15 min", porcao: "6 porções", calorias: "~80 kcal cada", ingredientes: ["6 ovos caipiras", "Azeite extra virgem", "Sal integral com ervas, pimenta"], preparo: "Ovos em água fria, leve ao fogo. Após ferver, conte 8 minutos para gema firme. Transfira para água gelada — facilita descascar. Guarde na geladeira por até 5 dias.", dica: "Preparar no domingo resolve lanches da semana toda. Regue com azeite na hora de servir." },
+      { nome: "Atum com Cream Cheese e Limão", tempo: "5 min", porcao: "2 porções", calorias: "~170 kcal", ingredientes: ["1 lata atum em água escorrido", "2 col. sopa cream cheese", "Suco de meio limão, cebolinha, sal e pimenta", "Pepino fatiado ou alface para servir"], preparo: "Misture tudo numa tigela. Sirva sobre rodelas de pepino ou folhas de alface.", dica: "Versão sem abacate do patê clássico — igualmente cremoso e saboroso." },
+    ]
+  },
+  {
+    cat: "🍓 Toque Doce",
+    items: [
+      { nome: "Morango com Iogurte e Canela", tempo: "5 min", porcao: "1 porção", calorias: "~120 kcal", ingredientes: ["1 xícara de morangos frescos", "3 col. sopa iogurte integral natural", "Canela em pó generosa", "Opcional: chia, 2 quadradinhos chocolate 70% ralado"], preparo: "Lave e corte os morangos. Iogurte no fundo, morangos por cima, canela generosa. Adicione chia para mais fibra.", dica: "Morango tem baixíssimo açúcar e é poderoso antioxidante." },
+      { nome: "Maçã com Pasta de Amêndoas", tempo: "3 min", porcao: "1 porção", calorias: "~200 kcal", ingredientes: ["1 maçã pequena com casca", "2 col. sopa pasta de amêndoas pura (sem açúcar)", "Canela em pó"], preparo: "Fatie a maçã em gomos. Coma a pasta de amêndoas PRIMEIRO — gordura e proteína antes da fruta reduzem o pico glicêmico. Mergulhe os gomos na pasta e polvilhe canela.", dica: "Gordura antes da fruta = controle glicêmico. Sempre coma a pasta primeiro!" },
+      { nome: "Mousse Rápida de Cacau", tempo: "5 min", porcao: "1 porção", calorias: "~110 kcal", ingredientes: ["3 col. sopa iogurte integral natural", "1 col. sopa cacau em pó puro 100%", "Estévia ou eritritol a gosto", "Pitada de sal", "Opcional: morango picado, canela, nibs de cacau"], preparo: "Misture o iogurte com o cacau e o adoçante. Bata bem com garfo até ficar liso e cremoso. Decore com morango ou canela.", dica: "Pitada de sal realça o sabor de chocolate — não pule!" },
+      { nome: "Brigadeiro Fit de Pasta de Amêndoas", tempo: "15 min", porcao: "4-6 bolinhas", calorias: "~60 kcal cada", ingredientes: ["2 col. sopa pasta de amêndoas pura", "1 col. sopa cacau em pó puro", "Estévia ou eritritol a gosto", "Pitada de sal", "Opcional: coco ralado sem açúcar para enrolar"], preparo: "Misture pasta de amêndoas com cacau, adoçante e sal. Se mole, leve à geladeira por 15 min. Faça bolinhas. Role no coco ralado se quiser. Guarde na geladeira — duram 5 dias.", dica: "Perfeito para substituir doces convencionais. Leva menos de 5 min de preparo ativo." },
+      { nome: "Maçã Assada com Canela", tempo: "25 min", porcao: "1 porção", calorias: "~130 kcal", ingredientes: ["1 maçã pequena Fuji ou Verde", "1 col. chá de manteiga", "Canela em pó generosa", "Opcional: estévia, noz-moscada, nozes picadas"], preparo: "Micro-ondas: corte ao meio ou fure com garfo, manteiga por cima, canela, 2-3 min.\nForno: corte ao meio, retire caroço, manteiga na cavidade, canela e nozes, 180°C por 20 min.", dica: "A canela tem dulçor natural e é poderosa para controle glicêmico." },
+      { nome: "Morango com Chantilly de Coco", tempo: "10 min (+1 noite)", porcao: "2 porções", calorias: "~150 kcal", ingredientes: ["1 xícara morangos frescos", "1 lata leite de coco integral (gelada uma noite)", "Estévia a gosto", "Canela ou baunilha natural"], preparo: "Deixe a lata de leite de coco na geladeira de um dia para o outro sem agitar. Abra sem virar e retire a parte sólida do topo. Bata até virar chantilly. Adicione estévia e baunilha. Sirva sobre morangos.", dica: "A parte líquida que sobra pode ser usada em smoothies." },
+      { nome: "Cookies de Banana e Canela", tempo: "20 min", porcao: "8-10 cookies", calorias: "~45 kcal cada", ingredientes: ["1 banana madura amassada", "3 col. sopa aveia em flocos finos", "Canela em pó generosa", "Pitada de sal", "Opcional: pasta de amêndoas, cacau, nibs, nozes"], preparo: "Forno 180°C. Amasse a banana. Misture aveia, canela e sal. Faça bolinhas numa assadeira com papel manteiga, achate levemente. 12-15 min até dourar. Esfriar antes de comer — ficam mais firmes.", dica: "Use banana bem madura (com pintas) para adoçar naturalmente sem açúcar." },
+    ]
+  },
+  {
+    cat: "⚡ Rápidos",
+    items: [
+      { nome: "Queijo Canastra com Azeitonas", tempo: "1 min", porcao: "1 porção", calorias: "~200 kcal", ingredientes: ["3-4 fatias queijo canastra curado", "6-8 azeitonas", "Opcional: castanhas ao lado"], preparo: "Monte no prato e sirva. Zero preparo.", dica: "Lanche ideal: proteína + gordura boa + zero processados." },
+      { nome: "Homus Caseiro com Palitos", tempo: "10 min", porcao: "4 porções", calorias: "~120 kcal", ingredientes: ["1 lata grão-de-bico cozido escorrido", "2 col. sopa azeite", "Suco de 1 limão, 1 dente alho, sal", "Páprica defumada", "Pepino e cenoura baby para mergulhar", "Opcional: 1 col. tahine"], preparo: "Bata tudo no liquidificador. Ajuste sal e consistência com água gelada se necessário. Tigela com azeite e páprica. Sirva com palitos.", dica: "Faça em lote e guarde na geladeira por 5 dias." },
+      { nome: "Café com Leite de Coco", tempo: "3 min", porcao: "1 porção", calorias: "~60 kcal", ingredientes: ["1 xícara café preto forte", "2-3 col. sopa leite de coco integral", "Opcional: canela, óleo de coco (bulletproof leve)"], preparo: "Prepare o café forte. Adicione o leite de coco ainda quente e misture. Polvilhe canela.", dica: "Substituto perfeito do café com leite convencional, sem lactose e mais nutritivo." },
+      { nome: "Pipoca na Manteiga com Sal Integral", tempo: "10 min", porcao: "2 porções", calorias: "~120 kcal", ingredientes: ["1/4 xícara milho para pipoca", "1 col. sopa manteiga ou azeite", "Sal integral, páprica opcional", "Opcional: parmesão ralado por cima"], preparo: "Aqueça a panela seca em fogo médio-alto. Adicione manteiga e 3 grãos de teste. Quando os 3 estourarem, adicione todo o milho e tampe. Sacuda de vez em quando. Tempere imediatamente.", dica: "Muito melhor que pipoca de micro-ondas industrializada. Parmesão transforma!" },
+      { nome: "Chocolate Amargo na Hora Certa", tempo: "1 min", porcao: "1 porção", calorias: "~70 kcal", ingredientes: ["2-3 quadradinhos chocolate amargo 70%+ cacau", "Chá de canela, hibisco ou camomila", "Opcional: pitada flor de sal por cima"], preparo: "Prepare o chá quente sem adoçante. Deixe o chocolate derreter lentamente na boca. Não mastigue rápido.", dica: "Marcas: Lindt 70%, Harald 70%, Callebaut. Açúcar NÃO deve ser o primeiro ingrediente." },
+      { nome: "Chá de Canela e Cravo", tempo: "8 min", porcao: "1 porção", calorias: "~5 kcal", ingredientes: ["1 pau de canela", "3 cravos-da-índia", "300ml de água", "Opcional: gengibre fresco, anis-estrelado, cardamomo"], preparo: "Ferva a água com a canela e o cravo por 5 minutos. Coe e sirva quente.", dica: "Não precisa de adoçante — a canela tem dulçor natural surpreendente." },
+    ]
+  },
+];
+
+const LISTA_COMPRAS = [
+  { cat: "🥩 Proteínas — Carnes e Peixes", itens: ["Frango (filé ou coxa/sobrecoxa sem pele)", "Carne bovina magra (patinho, músculo, acém)", "Peixe (sardinha, tilápia, atum, salmão)", "Fígado de frango ou boi", "Atum em lata (em água, sem óleo de soja)"] },
+  { cat: "🥚 Ovos e Frios", itens: ["Ovos caipiras ou orgânicos (mínimo 12)", "Queijo canastra curado ou minas meia cura", "Parmesão ralado", "Gouda ou emmental"] },
+  { cat: "🫙 Gorduras Boas", itens: ["Azeite de oliva extra virgem (acidez < 0,5%)", "Manteiga sem sal ou ghee", "Óleo de coco", "Abacate", "Coco seco ralado sem açúcar"] },
+  { cat: "🥦 Vegetais Frescos (2-3x/semana)", itens: ["Brócolis", "Couve-flor", "Abobrinha italiana", "Chuchu", "Vagem", "Quiabo", "Espinafre ou couve", "Tomate e pepino", "Alho e cebola", "Gengibre fresco"] },
+  { cat: "🌿 Tubérculos (moderação)", itens: ["Batata-doce", "Mandioca / aipim", "Inhame", "Cenoura"] },
+  { cat: "🍓 Frutas de Baixo IG", itens: ["Morango", "Goiaba", "Maçã", "Kiwi", "Coco seco", "Limão"] },
+  { cat: "🌰 Castanhas e Sementes", itens: ["Nozes", "Castanha-do-pará (máx 2/dia)", "Amêndoas", "Sementes de abóbora", "Linhaça dourada moída"] },
+  { cat: "🥛 Laticínios", itens: ["Iogurte natural integral sem açúcar", "Leite de coco (sem açúcar)", "Leite de amêndoas sem açúcar"] },
+  { cat: "🌿 Temperos e Condimentos", itens: ["Sal integral (rosa do Himalaia ou marinho)", "Cúrcuma + pimenta-preta moída", "Canela em pó", "Orégano, tomilho, manjericão secos", "Vinagre de maçã", "Mostarda escura (sem açúcar)"] },
+  { cat: "☕ Bebidas", itens: ["Café em grãos ou moído de qualidade", "Erva-mate para chimarrão", "Chá verde", "Hibisco seco", "Camomila", "Melissa / erva-cidreira", "Água com gás (garrafa de vidro)", "Kombucha (açúcar < 6g/porção)"] },
+  { cat: "🍃 Adoçantes", itens: ["Estévia pura (rebaudiosídeo A)", "Monk fruit (fruto do monge)"] },
+  { cat: "🏠 Dispensa — Sempre em Estoque", itens: ["Farinha de amêndoas", "Farinha de coco", "Chocolate amargo 70%+ (sem açúcar ou c/ estévia)", "Sardinha em lata (em água ou azeite)", "Azeitonas", "Pasta de amêndoas pura", "Cacau em pó 100%", "Aveia em flocos finos"] },
+  { cat: "💊 Suplementos (consulte seu médico)", itens: ["Magnésio Glicinato 200-400mg (à noite)", "Vitamina D3 + K2 (conforme exame)", "Ômega-3 EPA+DHA 2-3g/dia"] },
+];
+
+const CARDAPIO = [
+  { refeicao: "☀️ Café da Manhã", hora: "7h–8h", descricao: "Ovos (mexidos, omelete ou cozidos) + gordura boa", exemplos: ["3 ovos mexidos na manteiga com cúrcuma", "Omelete com queijo canastra e espinafre", "Ovos cozidos + fatia de queijo + café preto"], dica: "Proteína e gordura primeiro — nunca carboidrato em jejum." },
+  { refeicao: "🍎 Lanche da Manhã", hora: "10h", descricao: "Proteína ou gordura boa — evite frutas sozinhas", exemplos: ["Punhado de nozes ou amêndoas (20-30g)", "Iogurte natural com canela e chia", "Atum com cream cheese no pepino", "Queijo canastra + azeitonas"], dica: "Se não tiver fome, pule. Ouça seu corpo." },
+  { refeicao: "🍽️ Almoço", hora: "12h–13h", descricao: "Proteína + vegetais + carboidrato POR ÚLTIMO", exemplos: ["Frango grelhado + salada + batata-doce", "Peixe no azeite + brócolis + arroz integral", "Carne bovina + legumes refogados na manteiga"], dica: "Monte o prato: ½ vegetais, ¼ proteína, ¼ carboidrato." },
+  { refeicao: "🍫 Lanche da Tarde", hora: "15h–16h", descricao: "Algo que segure até o jantar", exemplos: ["2-3 quadradinhos chocolate amargo + chá", "Maçã com pasta de amêndoas", "Ovos cozidos com azeite", "Morango com iogurte e canela"], dica: "Este é o horário mais arriscado para doces — tenha algo pronto!" },
+  { refeicao: "🌙 Jantar", hora: "18h–19h", descricao: "Refeição mais leve — proteína + vegetais", exemplos: ["Sopa de legumes com frango desfiado", "Omelete com vegetais e queijo", "Peixe grelhado + salada verde", "Ovos mexidos com couve refogada"], dica: "Jantar cedo — pelo menos 2h antes de dormir. Sem carboidratos pesados." },
+  { refeicao: "🌿 Antes de Dormir", hora: "20h–21h", descricao: "Se tiver fome — algo leve", exemplos: ["Chá de camomila ou melissa", "1-2 castanhas + chá", "Magnésio glicinato (suplemento)"], dica: "Chá de camomila melhora a qualidade do sono." },
+];
+
+const TREINOS = [
+  { dia: "Segunda", tipo: "TREINO A", subtitulo: "Membros Inferiores", cor: "#7db8ff", exercicios: ["Aquecimento 5 min: marcha no lugar, rotação de quadril, mobilidade de tornozelo", "Agachamento livre ou cadeira: 3x12", "Afundo (com apoio se necessário): 3x10 cada perna", "Elevação de quadril (glúteo ponte): 3x15", "Abdução de quadril com faixa: 3x15", "Panturrilha em pé: 3x20", "Alongamento final 5 min: quadríceps, isquiotibial, glúteo"] },
+  { dia: "Terça", tipo: "DESCANSO", subtitulo: "Caminhada leve", cor: "#7dce7d", exercicios: ["Caminhada leve 20-30 min no ritmo confortável", "Comece com 10 min se o joelho limitar", "Café ou chimarrão 30 min antes potencializa a queima de gordura"] },
+  { dia: "Quarta", tipo: "TREINO B", subtitulo: "Superior + Core", cor: "#f0c070", exercicios: ["Aquecimento 5 min: rotação de ombros, abertura de peito, mobilidade de pescoço", "Remada com halter: 3x12", "Flexão de braço (adaptada na parede ou joelho): 3x10", "Desenvolvimento de ombros: 3x12", "Rosca bíceps: 3x12", "Prancha: 3x20-30 seg", "Crunch abdominal leve: 3x15", "Alongamento final 5 min: tríceps, peito, respiração diafragmática"] },
+  { dia: "Quinta", tipo: "DESCANSO", subtitulo: "Caminhada leve", cor: "#7dce7d", exercicios: ["Caminhada leve 20-30 min no ritmo confortável", "Aumente 5 min por semana conforme se adaptar"] },
+  { dia: "Sexta", tipo: "TREINO C", subtitulo: "Corpo Todo + Mobilidade", cor: "#c87dff", exercicios: ["Aquecimento 5 min: caminhada no lugar, círculos de quadril", "Agachamento + rosca simultânea: 3x12", "Elevação lateral + afundo: 3x10", "Remada curvada: 3x12", "Polichinelo modificado (baixo impacto): 3x20", "Rotação de coluna deitada: 10x cada lado", "Gato-Vaca: 15 repetições lentas", "Respiração diafragmática profunda — encerra o treino"] },
+  { dia: "Sábado", tipo: "ATIVIDADE LIVRE", subtitulo: "O que der prazer", cor: "#ff9a7d", exercicios: ["Caminhada ao ar livre", "Bike, natação, dança", "Qualquer atividade que você goste", "30+ minutos"] },
+  { dia: "Domingo", tipo: "DESCANSO", subtitulo: "Recuperação completa", cor: "#aaaaaa", exercicios: ["Recuperação completa", "Você merece!", "Opcional: alongamento suave ou meditação"] },
+];
+
+const TABELA_CALORIAS = [
+  { grupo: "🍗 Proteínas", itens: [["Frango grelhado (filé ~150g)", "200 kcal"], ["Carne bovina magra (bife ~120g)", "220 kcal"], ["Fígado de frango (100g)", "120 kcal"], ["Ovo cozido (1 caipira)", "80 kcal"], ["Ovos mexidos na manteiga (3 ovos)", "280 kcal"], ["Peixe grelhado (~150g)", "180 kcal"], ["Atum em lata (1/2 lata)", "100 kcal"], ["Sardinha em lata (100g)", "150 kcal"], ["Feijão cozido (1 concha)", "80 kcal"]] },
+  { grupo: "🍚 Carboidratos", itens: [["Arroz integral cozido (4 col.)", "140 kcal"], ["Batata-doce cozida (1 média)", "120 kcal"], ["Mandioca cozida (100g)", "130 kcal"], ["Inhame cozido (100g)", "95 kcal"], ["Tapioca com ovo (crepioca)", "180 kcal"], ["Aveia em flocos (3 col.)", "100 kcal"]] },
+  { grupo: "🥦 Vegetais — à vontade!", itens: [["Salada verde variada (prato cheio)", "30 kcal"], ["Brócolis cozido (1 xícara)", "55 kcal"], ["Couve-flor cozida (1 xícara)", "30 kcal"], ["Abobrinha refogada (1 xícara)", "40 kcal"], ["Espinafre refogado (1 xícara)", "40 kcal"], ["Cenoura crua (1 média)", "35 kcal"]] },
+  { grupo: "🍓 Frutas de Baixo IG", itens: [["Morango (1 xícara)", "50 kcal"], ["Maçã com casca (1 média)", "80 kcal"], ["Goiaba (1 unidade)", "55 kcal"], ["Kiwi (1 unidade)", "45 kcal"], ["Limão (1 médio)", "15 kcal"]] },
+  { grupo: "🫒 Gorduras Boas", itens: [["Azeite extra virgem (1 col. sopa)", "90 kcal"], ["Manteiga (1 col. chá)", "35 kcal"], ["Ghee (1 col. sopa)", "120 kcal"], ["Castanha-do-pará (2 unidades)", "90 kcal"], ["Nozes (1 punhado, 20g)", "130 kcal"], ["Amêndoas (10 unidades)", "70 kcal"], ["Pasta de amêndoas (1 col. sopa)", "95 kcal"]] },
+  { grupo: "🧀 Queijos Curados", itens: [["Queijo canastra curado (1 fatia, 30g)", "110 kcal"], ["Parmesão ralado (2 col. sopa)", "55 kcal"], ["Gouda (1 fatia, 30g)", "100 kcal"]] },
+  { grupo: "🥛 Laticínios", itens: [["Iogurte natural integral (170g)", "100 kcal"], ["Iogurte grego (170g)", "130 kcal"], ["Leite de coco integral (100ml)", "150 kcal"]] },
+  { grupo: "☕ Bebidas", itens: [["Café preto sem açúcar", "5 kcal"], ["Café com leite de coco (200ml)", "60 kcal"], ["Chimarrão (200ml)", "10 kcal"], ["Chás sem açúcar", "5 kcal"], ["Água de coco (200ml)", "40 kcal"]] },
+  { grupo: "🍫 Extras Saudáveis", itens: [["Chocolate amargo 70% (2 quadrados)", "70 kcal"], ["Cacau em pó puro (1 col. sopa)", "20 kcal"], ["Coco ralado s/ açúcar (2 col.)", "80 kcal"], ["Iogurte + cacau mousse", "110 kcal"]] },
+];
+
+
+const MARCOS_META = [
+  { marco: "🚀 Ponto de Partida", peso: 103, data: "02/03/2026", cor: "#aaaaaa" },
+  { marco: "🥉 Meta 1", peso: 95, data: "Junho/2026", cor: "#7db8ff" },
+  { marco: "🥈 Meta 2", peso: 87, data: "Outubro/2026", cor: "#c87dff" },
+  { marco: "🎖️ Meta 3", peso: 80, data: "Março/2027", cor: "#7dce7d" },
+  { marco: "🏅 Meta 4", peso: 73, data: "Agosto/2027", cor: "#f0c070" },
+  { marco: "⭐ Meta Final", peso: 65, data: "Janeiro/2028", cor: "#ff9a7d" },
+];
+
+const TAG_COLORS = { "Nutrição": "#7dce7d", "Treino": "#7db8ff", "Receita": "#f0c070", "Dica da IA": "#c87dff", "Reflexão": "#ff9a7d", "Outro": "#aaaaaa" };
+const TAGS = Object.keys(TAG_COLORS);
+
+function loadData() {
+  try { const r = localStorage.getItem(STORAGE_KEY); return r ? { ...defaultData, ...JSON.parse(r) } : { ...defaultData }; }
+  catch { return { ...defaultData }; }
+}
+function saveData(d) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); } catch {} }
+
+const TABS = ["🏠 Início", "🍽️ Alimentação", "💪 Treinos", "💧 Água", "❤️ Saúde", "🍳 Receitas", "🛒 Compras", "🎯 Metas", "📊 Progresso", "📝 Anotações", "💾 Backup"];
+
+// ── Sub-components ──────────────────────────────────────────
+
+function Card({ title, children, accent }) {
+  return (
+    <div style={{ background: "rgba(255,255,255,0.04)", border: `1px solid ${accent || "rgba(125,206,125,0.12)"}`, borderRadius: 16, padding: "16px 18px" }}>
+      <div style={{ fontSize: 15, fontWeight: "bold", color: accent || "#7dce7d", marginBottom: 14 }}>{title}</div>
+      {children}
+    </div>
+  );
+}
+
+function Input({ value, onChange, placeholder, type = "text" }) {
+  return (
+    <input type={type} value={value} onChange={onChange} placeholder={placeholder}
+      style={{ width: "100%", boxSizing: "border-box", marginTop: 4, background: "rgba(255,255,255,0.07)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 8, padding: "10px 12px", color: "#c8f0c8", fontSize: 14, fontFamily: "Georgia, serif", outline: "none" }} />
+  );
+}
+
+function Btn({ onClick, children, variant, small }) {
+  return (
+    <button onClick={onClick} style={{
+      background: variant === "secondary" ? "rgba(255,255,255,0.06)" : "linear-gradient(135deg, #2d7a2d, #1a5c1a)",
+      border: variant === "secondary" ? "1px solid rgba(255,255,255,0.1)" : "1px solid #3a9a3a",
+      color: variant === "secondary" ? "#6a9a6a" : "#b8ffb8",
+      padding: small ? "6px 14px" : "10px 20px", borderRadius: 10, cursor: "pointer",
+      fontSize: small ? 12 : 14, fontFamily: "Georgia, serif",
+    }}>{children}</button>
+  );
+}
+
+function MiniStat({ icon, label, value }) {
+  return (
+    <div style={{ background: "rgba(255,255,255,0.04)", borderRadius: 10, padding: "10px 12px", textAlign: "center" }}>
+      <div style={{ fontSize: 22, marginBottom: 4 }}>{icon}</div>
+      <div style={{ fontSize: 16, color: "#c8f0c8", fontWeight: "bold" }}>{value}</div>
+      <div style={{ fontSize: 11, color: "#4a7a4a", marginTop: 2 }}>{label}</div>
+    </div>
+  );
+}
+
+function GrupoCaloria({ grupo, itens }) {
+  const [aberto, setAberto] = useState(false);
+  return (
+    <div style={{ marginBottom: 4 }}>
+      <button onClick={() => setAberto(a => !a)} style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", background: aberto ? "rgba(125,206,125,0.08)" : "rgba(255,255,255,0.04)", border: "1px solid rgba(125,206,125,0.1)", borderRadius: aberto ? "8px 8px 0 0" : 8, padding: "10px 14px", cursor: "pointer", color: "#c8f0c8", fontSize: 14, fontFamily: "Georgia, serif" }}>
+        <span>{grupo}</span>
+        <span style={{ color: "#5ab55a", fontSize: 13 }}>{aberto ? "▲" : "▼"}</span>
+      </button>
+      {aberto && (
+        <div style={{ border: "1px solid rgba(125,206,125,0.1)", borderTop: "none", borderRadius: "0 0 8px 8px", overflow: "hidden" }}>
+          {itens.map(([nome, cal]) => (
+            <div key={nome} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 14px", borderBottom: "1px solid rgba(255,255,255,0.04)", background: "rgba(0,0,0,0.1)" }}>
+              <span style={{ fontSize: 13, color: "#9ac09a" }}>{nome}</span>
+              <span style={{ fontSize: 13, color: "#f0c070", fontWeight: "bold", whiteSpace: "nowrap", marginLeft: 12 }}>{cal}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ReceitaCard({ receita }) {
+  const [aberta, setAberta] = useState(false);
+  return (
+    <div style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(125,206,125,0.1)", borderRadius: 12, overflow: "hidden", marginBottom: 10 }}>
+      <div onClick={() => setAberta(a => !a)} style={{ padding: "12px 14px", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div>
+          <div style={{ fontSize: 14, color: "#c8f0c8", fontWeight: "bold" }}>{receita.nome}</div>
+          <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
+            <span style={{ fontSize: 11, color: "#5ab55a" }}>⏱ {receita.tempo}</span>
+            <span style={{ fontSize: 11, color: "#4a7a4a" }}>🍽 {receita.porcao}</span>
+            <span style={{ fontSize: 11, color: "#f0c070" }}>~{receita.calorias}</span>
+          </div>
+        </div>
+        <span style={{ color: "#4a7a4a", fontSize: 18 }}>{aberta ? "▲" : "▼"}</span>
+      </div>
+      {aberta && (
+        <div style={{ padding: "0 14px 14px", borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+          <div style={{ marginTop: 12 }}>
+            <div style={{ fontSize: 12, color: "#5ab55a", marginBottom: 6 }}>📋 Ingredientes</div>
+            {receita.ingredientes.map((ing, i) => (
+              <div key={i} style={{ fontSize: 13, color: "#8ab08a", padding: "3px 0", borderBottom: "1px solid rgba(255,255,255,0.03)" }}>• {ing}</div>
+            ))}
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <div style={{ fontSize: 12, color: "#5ab55a", marginBottom: 6 }}>👩‍🍳 Modo de Preparo</div>
+            <div style={{ fontSize: 13, color: "#8ab08a", lineHeight: 1.6, whiteSpace: "pre-line" }}>{receita.preparo}</div>
+          </div>
+          {receita.dica && (
+            <div style={{ marginTop: 10, background: "rgba(125,206,125,0.08)", borderRadius: 8, padding: "8px 12px", fontSize: 12, color: "#7dce7d" }}>
+              💡 {receita.dica}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Main App ────────────────────────────────────────────────
+
+export default function App() {
+  const [data, setData] = useState(loadData);
+  const [tab, setTab] = useState(0);
+  const [fbReady, setFbReady] = useState(false);
+  const [user, setUser] = useState(null);
+  const [syncStatus, setSyncStatus] = useState("local");
+  const saveTimeoutRef = useRef(null);
+  const [dicaIdx, setDicaIdx] = useState(0);
+  const [novaRefeicao, setNovaRefeicao] = useState({ nome: "", calorias: "", tipo: "Café da manhã" });
+  const today = new Date().toISOString().slice(0,10);
+  const [novoPeso, setNovoPeso] = useState({ valor: "", data: today });
+  const [profileEdit, setProfileEdit] = useState(false);
+  const [profileForm, setProfileForm] = useState({ ...defaultData.profile });
+  const [novaAnotacao, setNovaAnotacao] = useState({ titulo: "", conteudo: "", tag: "Nutrição" });
+  const [buscaAnotacao, setBuscaAnotacao] = useState("");
+  const [anotacaoExpandida, setAnotacaoExpandida] = useState(null);
+  const [novaPressao, setNovaPressao] = useState({ sistolica: "", diastolica: "", pulso: "", data: new Date().toISOString().slice(0,10) });
+  const [novasMedidas, setNovasMedidas] = useState({ peito: "", cintura: "", quadril: "", data: new Date().toISOString().slice(0,10) });
+  const [catReceita, setCatReceita] = useState(0);
+  const [buscaReceita, setBuscaReceita] = useState("");
+  const [treinoExpandido, setTreinoExpandido] = useState(null);
+  const [backupMsg, setBackupMsg] = useState("");
+  const [jsonColado, setJsonColado] = useState("");
+  const [mostrarColar, setMostrarColar] = useState(false);
+  const fileInputRef = { current: null };
+
+  useEffect(() => { saveData(data); }, [data]);
+
+  // Load Firebase SDKs on mount
+  useEffect(() => {
+    loadFirebaseSDKs(() => {
+      setFbReady(true);
+    });
+  }, []);
+
+  // Auth listener — when Firebase ready
+  useEffect(() => {
+    if (!fbReady) return;
+    const fb = getFirebase();
+    if (!fb) return;
+    const { onAuthStateChanged } = window._firebase_auth;
+    const unsub = onAuthStateChanged(fb.auth, async (u) => {
+      setUser(u);
+      if (u) {
+        setSyncStatus("syncing");
+        try {
+          const { doc, getDoc } = window._firebase_firestore;
+          const ref = doc(fb.db, "usuarios", u.uid, "dados", "vitatrack");
+          const snap = await getDoc(ref);
+          if (snap.exists()) {
+            const remoto = snap.data();
+            setData(d => ({ ...defaultData, ...d, ...remoto }));
+          }
+          setSyncStatus("synced");
+        } catch(e) { console.error(e); setSyncStatus("error"); }
+      } else {
+        setSyncStatus("local");
+      }
+    });
+    return unsub;
+  }, [fbReady]);
+  useEffect(() => {
+    const t = setInterval(() => setDicaIdx(i => (i + 1) % DICAS.length), 7000);
+    return () => clearInterval(t);
+  }, []);
+
+  const update = (partial) => {
+    setData(d => {
+      const novo = { ...d, ...partial };
+      saveData(novo);
+      if (user && fbReady) {
+        clearTimeout(saveTimeout.current);
+        setSyncStatus("syncing");
+        saveTimeout.current = setTimeout(async () => {
+          try {
+            const fb = getFirebase();
+            const { doc, setDoc } = window._firebase_firestore;
+            await setDoc(doc(fb.db, "usuarios", user.uid, "dados", "vitatrack"), novo);
+            setSyncStatus("synced");
+          } catch(e) { console.error(e); setSyncStatus("error"); }
+        }, 1500);
+      }
+      return novo;
+    });
+  };
+
+  const login = async () => {
+    if (!fbReady) { alert("Firebase ainda carregando, aguarde..."); return; }
+    try {
+      const fb = getFirebase();
+      const { GoogleAuthProvider, signInWithPopup } = window._firebase_auth;
+      await signInWithPopup(fb.auth, new GoogleAuthProvider());
+    } catch(e) { alert("Erro no login: " + e.message); }
+  };
+
+  const logout = async () => {
+    const fb = getFirebase();
+    const { signOut } = window._firebase_auth;
+    await signOut(fb.auth);
+    setUser(null); setSyncStatus("local");
+  };
+  const adicionarAgua = () => update({ agua_hoje: Math.min(data.agua_hoje + 1, 20) });
+  const removerAgua = () => update({ agua_hoje: Math.max(data.agua_hoje - 1, 0) });
+
+  const adicionarRefeicao = () => {
+    if (!novaRefeicao.nome) return;
+    const hoje = new Date().toLocaleDateString("pt-BR");
+    update({ refeicoes: [{ ...novaRefeicao, data: hoje, id: Date.now() }, ...data.refeicoes.slice(0, 29)] });
+    setNovaRefeicao({ nome: "", calorias: "", tipo: "Café da manhã" });
+  };
+
+  const registrarPeso = () => {
+    if (!novoPeso.valor) return;
+    const d = novoPeso.data ? new Date(novoPeso.data).toLocaleDateString("pt-BR") : new Date().toLocaleDateString("pt-BR");
+    const reg = { peso: parseFloat(novoPeso.valor), data: d, id: Date.now() };
+    const lista = [reg, ...(data.registros_peso || []).slice(0, 49)];
+    lista.sort((a, b) => { const pa = a.data.split("/").reverse().join("-"), pb = b.data.split("/").reverse().join("-"); return pb.localeCompare(pa); });
+    update({ registros_peso: lista, profile: { ...data.profile, peso_atual: novoPeso.valor } });
+    setNovoPeso({ valor: "", data: new Date().toISOString().slice(0,10) });
+  };
+
+  const registrarPressao = () => {
+    if (!novaPressao.sistolica || !novaPressao.diastolica) return;
+    const d = novaPressao.data ? new Date(novaPressao.data).toLocaleDateString("pt-BR") : new Date().toLocaleDateString("pt-BR");
+    const hora = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    const reg = { ...novaPressao, data: d, hora, id: Date.now() };
+    const lista = [reg, ...(data.pressao || []).slice(0, 49)];
+    lista.sort((a, b) => { const pa = a.data.split("/").reverse().join("-"), pb = b.data.split("/").reverse().join("-"); return pb.localeCompare(pa); });
+    update({ pressao: lista });
+    setNovaPressao({ sistolica: "", diastolica: "", pulso: "", data: new Date().toISOString().slice(0,10) });
+  };
+
+  const registrarMedidas = () => {
+    if (!novasMedidas.peito && !novasMedidas.cintura && !novasMedidas.quadril) return;
+    const d = novasMedidas.data ? new Date(novasMedidas.data).toLocaleDateString("pt-BR") : new Date().toLocaleDateString("pt-BR");
+    const reg = { ...novasMedidas, data: d, id: Date.now() };
+    const lista = [reg, ...(data.medidas || []).slice(0, 49)];
+    lista.sort((a, b) => { const pa = a.data.split("/").reverse().join("-"), pb = b.data.split("/").reverse().join("-"); return pb.localeCompare(pa); });
+    update({ medidas: lista });
+    setNovasMedidas({ peito: "", cintura: "", quadril: "", data: new Date().toISOString().slice(0,10) });
+  };
+
+  const adicionarAnotacao = () => {
+    if (!novaAnotacao.conteudo.trim()) return;
+    const hoje = new Date().toLocaleDateString("pt-BR");
+    const hora = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    update({ anotacoes: [{ ...novaAnotacao, data: hoje, hora, id: Date.now() }, ...(data.anotacoes || []).slice(0, 99)] });
+    setNovaAnotacao({ titulo: "", conteudo: "", tag: "Nutrição" });
+  };
+
+  const toggleCompra = (cat, item) => {
+    const key = `${cat}||${item}`;
+    const novo = { ...data.compras_marcadas, [key]: !data.compras_marcadas[key] };
+    update({ compras_marcadas: novo });
+  };
+
+  const finalizarCompra = () => {
+    const hoje = new Date().toLocaleDateString("pt-BR");
+    const hora = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    const qtd = Object.values(data.compras_marcadas).filter(Boolean).length;
+    if (qtd === 0) return;
+    const registro = { data: hoje, hora, qtd, id: Date.now() };
+    update({
+      compras_marcadas: {},
+      ultima_compra: registro,
+      historico_compras: [registro, ...(data.historico_compras || []).slice(0, 11)],
+    });
+  };
+
+  const limparCompras = () => update({ compras_marcadas: {} });
+
+  const exportarBackup = () => {
+    const json = JSON.stringify(data, null, 2);
+    const hoje = new Date().toLocaleDateString("pt-BR").replace(/\//g, "-");
+    // Método compatível com iPhone/Safari: data URI
+    const dataUri = "data:application/json;charset=utf-8," + encodeURIComponent(json);
+    const a = document.createElement("a");
+    a.href = dataUri;
+    a.download = `vitatrack_backup_${hoje}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    // Fallback: copia para área de transferência
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(json).catch(() => {});
+    }
+    setBackupMsg("✅ Backup gerado! No iPhone: segure o link e escolha 'Salvar em Arquivos'. O texto também foi copiado para a área de transferência.");
+    setTimeout(() => setBackupMsg(""), 8000);
+  };
+
+  const copiarBackup = async () => {
+    const json = JSON.stringify(data, null, 2);
+    try {
+      await navigator.clipboard.writeText(json);
+      setBackupMsg("✅ Dados copiados! Cole num bloco de notas ou e-mail e salve.");
+    } catch {
+      setBackupMsg("❌ Não foi possível copiar. Tente pelo botão de exportar.");
+    }
+    setTimeout(() => setBackupMsg(""), 6000);
+  };
+
+  const importarBackup = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const parsed = JSON.parse(ev.target.result);
+        if (parsed && typeof parsed === "object") {
+          setData({ ...defaultData, ...parsed });
+          saveData({ ...defaultData, ...parsed });
+          setBackupMsg("✅ Dados restaurados com sucesso!");
+        } else {
+          setBackupMsg("❌ Arquivo inválido — não é um backup VitaTrack.");
+        }
+      } catch {
+        setBackupMsg("❌ Erro ao ler o arquivo. Tente novamente.");
+      }
+      setTimeout(() => setBackupMsg(""), 5000);
+      e.target.value = "";
+    };
+    reader.readAsText(file);
+  };
+
+  const restaurarDoTexto = () => {
+    try {
+      const parsed = JSON.parse(jsonColado);
+      if (parsed && typeof parsed === "object") {
+        setData({ ...defaultData, ...parsed });
+        saveData({ ...defaultData, ...parsed });
+        setJsonColado("");
+        setMostrarColar(false);
+        setBackupMsg("✅ Dados restaurados com sucesso!");
+      } else {
+        setBackupMsg("❌ JSON inválido — verifique se copiou o conteúdo completo.");
+      }
+    } catch {
+      setBackupMsg("❌ Erro ao ler o JSON. Certifique-se de copiar o texto completo.");
+    }
+    setTimeout(() => setBackupMsg(""), 6000);
+  };
+
+  const limparTodosDados = () => {
+    if (window.confirm("Tem certeza? Isso apagará TODOS os seus dados registrados. Faça um backup antes!")) {
+      const novo = { ...defaultData };
+      setData(novo);
+      saveData(novo);
+      setBackupMsg("🗑️ Dados apagados.");
+      setTimeout(() => setBackupMsg(""), 4000);
+    }
+  };
+
+  const imc = () => {
+    const p = parseFloat(data.profile.peso_atual); const h = parseFloat(data.profile.altura) / 100;
+    if (!p || !h) return null;
+    const v = p / (h * h);
+    return { valor: v.toFixed(1), classe: v < 18.5 ? "Abaixo do peso" : v < 25 ? "Peso normal ✓" : v < 30 ? "Sobrepeso" : "Obesidade" };
+  };
+
+  const caloriasHoje = () => {
+    const hoje = new Date().toLocaleDateString("pt-BR");
+    return data.refeicoes.filter(r => r.data === hoje).reduce((s, r) => s + (parseInt(r.calorias) || 0), 0);
+  };
+
+  const imcInfo = imc();
+  const diasDaSemana = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+  const diaNomes = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+  const diaAtual = diaNomes[new Date().getDay()];
+  const treinoHoje = TREINOS.find(t => t.dia === diaAtual);
+  const registros_peso = data.registros_peso || [];
+  const classifPressao = (s, d) => s < 120 && d < 80 ? { label: "Ótima ✓", color: "#7dce7d" } : s < 130 && d < 80 ? { label: "Normal", color: "#a8d0a8" } : s < 140 || d < 90 ? { label: "Elevada", color: "#f0c070" } : { label: "Alta ⚠️", color: "#ff9a7d" };
+
+  const todasReceitas = RECEITAS.flatMap(c => c.items.map(r => ({ ...r, cat: c.cat })));
+  const receitasFiltradas = buscaReceita.trim()
+    ? todasReceitas.filter(r => r.nome.toLowerCase().includes(buscaReceita.toLowerCase()) || r.cat.toLowerCase().includes(buscaReceita.toLowerCase()))
+    : RECEITAS[catReceita]?.items || [];
+
+  return (
+    <div style={{ minHeight: "100vh", background: "linear-gradient(135deg, #0f1923 0%, #1a2d1a 50%, #0d1f0d 100%)", fontFamily: "Georgia, serif", color: "#e8f0e8" }}>
+
+      {/* Header */}
+      <div style={{ background: "rgba(255,255,255,0.04)", borderBottom: "1px solid rgba(120,200,120,0.15)", padding: "16px 20px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div>
+          <div style={{ fontSize: 20, fontWeight: "bold", color: "#7dce7d" }}>🌱 VitaTrack</div>
+          <div style={{ fontSize: 12, color: "#6a9a6a", marginTop: 2 }}>Olá, {data.profile.nome || "Claudia"}! 💚</div>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+          <div style={{ fontSize: 11, color: "#4a7a4a", textAlign: "right" }}>
+            {new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "short" })}
+            {data.profile.peso_atual && <div style={{ color: "#7dce7d", fontSize: 13, marginTop: 2 }}>⚖️ {data.profile.peso_atual} kg</div>}
+          </div>
+          {user ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <div style={{ fontSize: 10, color: syncStatus === "synced" ? "#7dce7d" : syncStatus === "syncing" ? "#f0c070" : "#ff9a7d", textAlign: "right" }}>
+                {syncStatus === "synced" ? "☁️ Salvo" : syncStatus === "syncing" ? "🔄 Salvando..." : syncStatus === "error" ? "⚠️ Erro" : "💾 Local"}
+              </div>
+              <img src={user.photoURL} alt="" style={{ width: 26, height: 26, borderRadius: "50%", border: "2px solid #3a7a3a" }} />
+              <button onClick={logout} style={{ background: "none", border: "1px solid rgba(255,255,255,0.1)", color: "#6a9a6a", padding: "3px 8px", borderRadius: 8, cursor: "pointer", fontSize: 10 }}>Sair</button>
+            </div>
+          ) : (
+            <button onClick={login} style={{ background: "linear-gradient(135deg, #1a4d7a, #1a3a5c)", border: "1px solid #3a7aaa", color: "#b8d8ff", padding: "6px 12px", borderRadius: 10, cursor: "pointer", fontSize: 11, fontFamily: "Georgia, serif" }}>
+              {fbReady ? "🔐 Login Google" : "⏳ Carregando..."}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div style={{ display: "flex", overflowX: "auto", padding: "10px 16px 4px", gap: 4 }}>
+        {TABS.map((t, i) => (
+          <button key={i} onClick={() => setTab(i)} style={{ background: tab === i ? "linear-gradient(135deg, #2d7a2d, #1a5c1a)" : "rgba(255,255,255,0.05)", border: tab === i ? "1px solid #5ab55a" : "1px solid rgba(255,255,255,0.08)", color: tab === i ? "#b8ffb8" : "#7aaa7a", padding: "7px 13px", borderRadius: 20, cursor: "pointer", fontSize: 12, whiteSpace: "nowrap", fontFamily: "Georgia, serif" }}>{t}</button>
+        ))}
+      </div>
+
+      <div style={{ padding: "14px 16px", maxWidth: 620, margin: "0 auto" }}>
+
+        {/* ── INÍCIO ── */}
+        {tab === 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+
+            <Card title="👤 Meu Perfil">
+              {!profileEdit ? (
+                <div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 12 }}>
+                    {[["Nome", data.profile.nome || "—"], ["Idade", data.profile.idade ? `${data.profile.idade} anos` : "—"], ["Peso Atual", data.profile.peso_atual ? `${data.profile.peso_atual} kg` : "—"], ["Meta", data.profile.peso_meta ? `${data.profile.peso_meta} kg` : "—"], ["Altura", data.profile.altura ? `${data.profile.altura} cm` : "—"]].map(([l, v]) => (
+                      <div key={l} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 10, padding: "10px 12px" }}>
+                        <div style={{ fontSize: 11, color: "#6a9a6a" }}>{l}</div>
+                        <div style={{ fontSize: 15, color: "#c8f0c8", marginTop: 2 }}>{v}</div>
+                      </div>
+                    ))}
+                  </div>
+                  {imcInfo && <div style={{ background: "rgba(125,206,125,0.1)", border: "1px solid rgba(125,206,125,0.3)", borderRadius: 10, padding: "10px 14px", marginBottom: 10 }}>
+                    <span style={{ color: "#7dce7d" }}>IMC: </span><strong style={{ color: "#c8f0c8" }}>{imcInfo.valor}</strong><span style={{ color: "#6a9a6a", marginLeft: 8, fontSize: 13 }}>— {imcInfo.classe}</span>
+                  </div>}
+                  {parseFloat(data.profile.peso_atual) > parseFloat(data.profile.peso_meta) && <div style={{ background: "rgba(255,200,100,0.08)", border: "1px solid rgba(255,200,100,0.2)", borderRadius: 10, padding: "10px 14px", marginBottom: 10, fontSize: 13, color: "#f0c070" }}>🎯 Faltam <strong>{(parseFloat(data.profile.peso_atual) - parseFloat(data.profile.peso_meta)).toFixed(1)} kg</strong> para a meta de {data.profile.peso_meta} kg!</div>}
+                  <Btn small onClick={() => { setProfileForm({ ...data.profile }); setProfileEdit(true); }}>Editar Perfil</Btn>
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {[["nome", "Nome"], ["idade", "Idade"], ["peso_atual", "Peso Atual (kg)"], ["peso_meta", "Meta (kg)"], ["altura", "Altura (cm)"]].map(([k, l]) => (
+                    <div key={k}><label style={{ fontSize: 12, color: "#6a9a6a" }}>{l}</label><Input value={profileForm[k]} onChange={e => setProfileForm(f => ({ ...f, [k]: e.target.value }))} /></div>
+                  ))}
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Btn onClick={() => { update({ profile: profileForm }); setProfileEdit(false); }}>Salvar</Btn>
+                    <Btn variant="secondary" onClick={() => setProfileEdit(false)}>Cancelar</Btn>
+                  </div>
+                </div>
+              )}
+            </Card>
+
+            <Card title="☀️ Resumo de Hoje">
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+                <MiniStat icon="🍽️" label="Calorias" value={`${caloriasHoje()} kcal`} />
+                <MiniStat icon="💧" label="Água" value={`${data.agua_hoje}/${data.agua_meta}`} />
+                <MiniStat icon="💪" label="Treino" value={treinoHoje?.tipo || "—"} />
+              </div>
+            </Card>
+
+            <Card title="💡 Dica do Momento">
+              <div style={{ background: "rgba(125,206,125,0.08)", border: "1px solid rgba(125,206,125,0.15)", borderRadius: 10, padding: "14px 16px", fontSize: 14, color: "#b8e8b8", lineHeight: 1.6 }}>{DICAS[dicaIdx]}</div>
+            </Card>
+
+            <Card title="✅ Hábitos de Hoje">
+              {[["dormiu_bem", "😴 Dormiu bem"], ["estresse_baixo", "🧘 Esteve calma"], ["sem_processados", "🚫 Evitou ultraprocessados"], ["proteina_primeira", "🥚 Proteína primeiro na refeição"]].map(([k, l]) => (
+                <div key={k} onClick={() => update({ habitos: { ...data.habitos, [k]: !data.habitos[k] } })}
+                  style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderBottom: "1px solid rgba(255,255,255,0.05)", cursor: "pointer" }}>
+                  <div style={{ width: 22, height: 22, borderRadius: 6, border: "2px solid #3a7a3a", background: data.habitos[k] ? "#3a7a3a" : "transparent", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, color: "#b8ffb8", flexShrink: 0 }}>{data.habitos[k] ? "✓" : ""}</div>
+                  <span style={{ fontSize: 14, color: "#b8e0b8" }}>{l}</span>
+                </div>
+              ))}
+            </Card>
+
+            {/* Cardápio rápido */}
+            <Card title="🥗 Cardápio do Dia — Visão Rápida">
+              {CARDAPIO.map(r => (
+                <div key={r.refeicao} style={{ padding: "10px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                    <span style={{ fontSize: 14, color: "#c8f0c8", fontWeight: "bold" }}>{r.refeicao}</span>
+                    <span style={{ fontSize: 11, color: "#4a7a4a" }}>{r.hora}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: "#6a9a6a", marginBottom: 4 }}>{r.descricao}</div>
+                  <div style={{ fontSize: 12, color: "#8ab08a" }}>{r.exemplos[0]}</div>
+                  {r.dica && <div style={{ fontSize: 11, color: "#5a9a5a", marginTop: 4, fontStyle: "italic" }}>💡 {r.dica}</div>}
+                </div>
+              ))}
+            </Card>
+          </div>
+        )}
+
+        {/* ── ALIMENTAÇÃO ── */}
+        {tab === 1 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <Card title="➕ Registrar Refeição">
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div>
+                  <label style={{ fontSize: 12, color: "#6a9a6a" }}>Tipo</label>
+                  <select value={novaRefeicao.tipo} onChange={e => setNovaRefeicao(r => ({ ...r, tipo: e.target.value }))} style={{ width: "100%", marginTop: 4, background: "rgba(255,255,255,0.07)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 8, padding: "10px 12px", color: "#c8f0c8", fontSize: 14, fontFamily: "Georgia, serif" }}>
+                    {["Café da manhã", "Lanche", "Almoço", "Jantar", "Ceia"].map(o => <option key={o}>{o}</option>)}
+                  </select>
+                </div>
+                <div><label style={{ fontSize: 12, color: "#6a9a6a" }}>O que você comeu?</label><Input value={novaRefeicao.nome} onChange={e => setNovaRefeicao(r => ({ ...r, nome: e.target.value }))} placeholder="Ex: Ovos mexidos na manteiga com couve" /></div>
+                <div><label style={{ fontSize: 12, color: "#6a9a6a" }}>Calorias estimadas (opcional)</label><Input type="number" value={novaRefeicao.calorias} onChange={e => setNovaRefeicao(r => ({ ...r, calorias: e.target.value }))} placeholder="Ex: 280" /></div>
+                <Btn onClick={adicionarRefeicao}>Registrar Refeição</Btn>
+              </div>
+            </Card>
+
+            <Card title="📋 Refeições de Hoje">
+              {(() => {
+                const hoje = new Date().toLocaleDateString("pt-BR");
+                const hoje_ref = data.refeicoes.filter(r => r.data === hoje);
+                return hoje_ref.length === 0
+                  ? <div style={{ color: "#4a7a4a", fontSize: 14, textAlign: "center", padding: 16 }}>Nenhuma refeição registrada hoje.</div>
+                  : hoje_ref.map(r => (
+                    <div key={r.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                      <div>
+                        <div style={{ fontSize: 12, color: "#7dce7d" }}>{r.tipo}</div>
+                        <div style={{ fontSize: 14, color: "#c8f0c8" }}>{r.nome}</div>
+                      </div>
+                      {r.calorias && <div style={{ color: "#f0c070", fontSize: 14, fontWeight: "bold" }}>{r.calorias} kcal</div>}
+                    </div>
+                  ));
+              })()}
+              {caloriasHoje() > 0 && <div style={{ marginTop: 10, padding: "8px 12px", background: "rgba(125,206,125,0.08)", borderRadius: 8, fontSize: 14, color: "#7dce7d", textAlign: "right" }}>Total: <strong>{caloriasHoje()} kcal</strong></div>}
+            </Card>
+
+            <Card title="✅ O que Priorizar">
+              {[["Proteínas", "Ovos, frango, peixe, carne bovina, fígado, sardinha"], ["Gorduras boas", "Azeite, manteiga, ghee, castanhas, coco"], ["Vegetais", "À vontade! Brócolis, couve, abobrinha, espinafre"], ["Tubérculos (moderação)", "Batata-doce, inhame, mandioca, cenoura"], ["Frutas baixo IG", "Morango, maçã, goiaba, kiwi — inteiras, nunca em suco"], ["Queijos curados", "Canastra, parmesão, gouda — têm K2 para os ossos"]].map(([n, d]) => (
+                <div key={n} style={{ display: "flex", gap: 12, padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <span style={{ color: "#7dce7d", fontSize: 13, minWidth: 130 }}>{n}</span>
+                  <span style={{ color: "#8ab08a", fontSize: 13 }}>{d}</span>
+                </div>
+              ))}
+            </Card>
+
+            <Card title="❌ Eliminar ou Reduzir Muito" accent="rgba(255,120,80,0.3)">
+              {[["Açúcar refinado", "Refrigerantes, sucos industrializados"], ["Farinados", "Pão, macarrão, biscoito, bolo, tapioca no café"], ["Óleos vegetais", "Soja, milho, girassol, canola, margarina"], ["Ultraprocessados", "Embutidos, salgadinhos, fast food"], ["Leite convencional", "Substitua por leite de coco ou amêndoas"], ["Frutas de alto IG", "Banana, manga, uva, melancia — com moderação"]].map(([n, d]) => (
+                <div key={n} style={{ display: "flex", gap: 12, padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <span style={{ color: "#ff9a7d", fontSize: 13, minWidth: 130 }}>🚫 {n}</span>
+                  <span style={{ color: "#8a8080", fontSize: 13 }}>{d}</span>
+                </div>
+              ))}
+            </Card>
+
+            <Card title="🔢 Tabela de Calorias — Referência Rápida">
+              <div style={{ fontSize: 12, color: "#4a7a4a", marginBottom: 10 }}>Clique em cada grupo para expandir.</div>
+              {TABELA_CALORIAS.map(({ grupo, itens }) => <GrupoCaloria key={grupo} grupo={grupo} itens={itens} />)}
+            </Card>
+          </div>
+        )}
+
+        {/* ── TREINOS ── */}
+        {tab === 2 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <Card title="📅 Plano Semanal Personalizado">
+              <div style={{ fontSize: 12, color: "#4a7a4a", marginBottom: 12 }}>Plano baseado no seu documento: Treino A/B/C (Seg/Qua/Sex) + caminhada leve nos dias de descanso. Toque em cada dia para ver os exercícios.</div>
+              {TREINOS.map(t => {
+                const isHoje = t.dia === diaAtual;
+                const expanded = treinoExpandido === t.dia;
+                return (
+                  <div key={t.dia} onClick={() => setTreinoExpandido(expanded ? null : t.dia)}
+                    style={{ background: isHoje ? "rgba(125,206,125,0.1)" : "rgba(255,255,255,0.03)", border: isHoje ? `1px solid ${t.cor}55` : "1px solid rgba(255,255,255,0.05)", borderLeft: `3px solid ${t.cor}`, borderRadius: "0 12px 12px 0", padding: "12px 14px", marginBottom: 8, cursor: "pointer" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                        {isHoje && <span style={{ fontSize: 10, background: t.cor + "33", color: t.cor, padding: "2px 8px", borderRadius: 10 }}>HOJE</span>}
+                        <span style={{ color: t.cor, fontSize: 14, fontWeight: "bold" }}>{t.dia}</span>
+                        <div>
+                          <div style={{ color: "#c8f0c8", fontSize: 13 }}>{t.tipo}</div>
+                          <div style={{ color: "#6a9a6a", fontSize: 11 }}>{t.subtitulo}</div>
+                        </div>
+                      </div>
+                      <span style={{ color: "#4a7a4a", fontSize: 12 }}>{expanded ? "▲" : "▼"}</span>
+                    </div>
+                    {expanded && (
+                      <div style={{ marginTop: 12, borderTop: "1px solid rgba(255,255,255,0.06)", paddingTop: 10 }}>
+                        {t.exercicios.map((e, i) => (
+                          <div key={i} style={{ fontSize: 13, color: "#8ab08a", padding: "5px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>• {e}</div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </Card>
+
+            <Card title="📈 Como Progredir">
+              <div style={{ fontSize: 13, color: "#6a9a6a", marginBottom: 10 }}>A cada 2 semanas, faça pelo menos UMA evolução:</div>
+              {["Aumentar 1 repetição por série", "Aumentar 0,5 a 1kg de carga", "Reduzir 5 seg de descanso entre séries", "Evoluir para versão mais difícil do exercício"].map((d, i) => (
+                <div key={i} style={{ display: "flex", gap: 10, padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <span style={{ color: "#f0c070" }}>→</span><span style={{ fontSize: 14, color: "#a8d0a8" }}>{d}</span>
+                </div>
+              ))}
+            </Card>
+
+            <Card title="⚠️ Atenção" accent="rgba(255,150,80,0.3)">
+              {["Dor aguda no joelho — pare e substitua o exercício", "Dor na lombar — revise a técnica antes de continuar", "Dor articular (diferente de cansaço muscular) — respeite o corpo", "Café ou chimarrão 30 min antes potencializa a queima de gordura"].map((d, i) => (
+                <div key={i} style={{ display: "flex", gap: 10, padding: "7px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <span style={{ color: "#ff9a7d" }}>!</span><span style={{ fontSize: 13, color: "#c8a898" }}>{d}</span>
+                </div>
+              ))}
+            </Card>
+          </div>
+        )}
+
+        {/* ── ÁGUA ── */}
+        {tab === 3 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <Card title="💧 Água de Hoje">
+              <div style={{ textAlign: "center", padding: "10px 0" }}>
+                <div style={{ fontSize: 52 }}>{data.agua_hoje >= data.agua_meta ? "🏆" : "💧"}</div>
+                <div style={{ fontSize: 34, fontWeight: "bold", color: "#7de8ff", margin: "8px 0" }}>
+                  {data.agua_hoje} <span style={{ fontSize: 16, color: "#4a9ab8" }}>/ {data.agua_meta} copos</span>
+                </div>
+                <div style={{ color: "#4a9ab8", fontSize: 13, marginBottom: 16 }}>
+                  {data.agua_hoje >= data.agua_meta ? "Meta atingida! 🎉" : `Faltam ${data.agua_meta - data.agua_hoje} copos`}
+                </div>
+                <div style={{ background: "rgba(255,255,255,0.08)", borderRadius: 20, height: 12, marginBottom: 18, overflow: "hidden" }}>
+                  <div style={{ width: `${Math.min(100, (data.agua_hoje / data.agua_meta) * 100)}%`, height: "100%", background: "linear-gradient(90deg, #1a8ab8, #7de8ff)", borderRadius: 20, transition: "width 0.4s" }} />
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 6, marginBottom: 20 }}>
+                  {Array.from({ length: data.agua_meta }).map((_, i) => <span key={i} style={{ fontSize: 24, opacity: i < data.agua_hoje ? 1 : 0.2 }}>🥤</span>)}
+                </div>
+                <div style={{ display: "flex", gap: 12, justifyContent: "center" }}>
+                  <button onClick={removerAgua} style={{ width: 48, height: 48, borderRadius: "50%", border: "2px solid rgba(125,200,255,0.3)", background: "rgba(255,255,255,0.05)", color: "#7de8ff", fontSize: 22, cursor: "pointer" }}>−</button>
+                  <button onClick={adicionarAgua} style={{ padding: "0 24px", height: 48, borderRadius: 24, border: "2px solid #1a8ab8", background: "linear-gradient(135deg, #1a4d6b, #1a7aaa)", color: "#b8eeff", fontSize: 15, cursor: "pointer", fontFamily: "Georgia, serif" }}>+ 1 copo</button>
+                </div>
+              </div>
+            </Card>
+            <Card title="🎯 Meta Diária">
+              <div style={{ fontSize: 13, color: "#6a9a6a", marginBottom: 10 }}>Meta: {data.agua_meta} copos/dia</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                {[6, 8, 10, 12].map(m => <button key={m} onClick={() => update({ agua_meta: m })} style={{ padding: "8px 16px", borderRadius: 20, border: data.agua_meta === m ? "2px solid #1a8ab8" : "1px solid rgba(255,255,255,0.15)", background: data.agua_meta === m ? "rgba(26,138,184,0.2)" : "rgba(255,255,255,0.04)", color: data.agua_meta === m ? "#7de8ff" : "#6a9a6a", cursor: "pointer", fontSize: 14 }}>{m} copos</button>)}
+              </div>
+            </Card>
+            <Card title="💡 Dica de Hidratação">
+              <div style={{ fontSize: 13, color: "#8ab0c8", lineHeight: 1.6, padding: "4px 0" }}>
+                Adicione uma pitadinha de <strong style={{ color: "#7de8ff" }}>sal integral</strong> (rosa do Himalaia ou marinho) por litro de água — o corpo precisa de eletrólitos para absorver a água nas células. Melhora a hidratação real, pode reduzir enxaqueca e é essencial durante o jejum.
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {/* ── SAÚDE ── */}
+        {tab === 4 && (() => {
+          const pressoes = data.pressao || [];
+          const medidas = data.medidas || [];
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+
+              <Card title="⚖️ Registrar Peso">
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 10 }}>
+                  <div><label style={{ fontSize: 12, color: "#6a9a6a" }}>Peso (kg)</label><Input type="number" value={novoPeso.valor || ""} onChange={e => setNovoPeso(p => ({ ...p, valor: e.target.value }))} placeholder="Ex: 82.5" /></div>
+                  <div><label style={{ fontSize: 12, color: "#6a9a6a" }}>Data</label><input type="date" value={novoPeso.data || ""} onChange={e => setNovoPeso(p => ({ ...p, data: e.target.value }))} style={{ width: "100%", boxSizing: "border-box", marginTop: 4, background: "rgba(255,255,255,0.07)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 8, padding: "10px 12px", color: "#c8f0c8", fontSize: 14, fontFamily: "Georgia, serif", outline: "none", colorScheme: "dark" }} /></div>
+                </div>
+                <Btn onClick={registrarPeso}>💾 Salvar Peso</Btn>
+              </Card>
+
+              <Card title="📈 Histórico de Peso">
+                {registros_peso.length === 0 ? (
+                  <div style={{ color: "#4a7a4a", fontSize: 14, textAlign: "center", padding: 16 }}>Registre seu peso para ver a evolução.</div>
+                ) : (
+                  <>
+                    {registros_peso.length > 1 && (() => {
+                      const pesos = [...registros_peso].reverse().slice(-10);
+                      const mn = Math.min(...pesos.map(p => p.peso)) - 1, mx = Math.max(...pesos.map(p => p.peso)) + 1;
+                      const W = 100, H = 60, x = i => (i / (pesos.length - 1)) * W, y = p => H - ((p - mn) / (mx - mn)) * H;
+                      return (
+                        <div style={{ background: "rgba(125,206,125,0.05)", borderRadius: 10, padding: 10, marginBottom: 10 }}>
+                          <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: 70 }}>
+                            <polyline points={pesos.map((p, i) => `${x(i)},${y(p.peso)}`).join(" ")} fill="none" stroke="#5ab55a" strokeWidth="2" />
+                            {pesos.map((p, i) => <circle key={i} cx={x(i)} cy={y(p.peso)} r="2.5" fill="#7dce7d" />)}
+                          </svg>
+                        </div>
+                      );
+                    })()}
+                    {registros_peso.slice(0, 8).map(r => (
+                      <div key={r.id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                        <span style={{ color: "#6a9a6a", fontSize: 13 }}>{r.data}</span>
+                        <span style={{ color: "#c8f0c8", fontSize: 15, fontWeight: "bold" }}>{r.peso} kg</span>
+                      </div>
+                    ))}
+                    {registros_peso.length > 1 && (() => {
+                      const diff = (registros_peso[0].peso - registros_peso[registros_peso.length - 1].peso).toFixed(1);
+                      return <div style={{ marginTop: 10, background: diff <= 0 ? "rgba(125,206,125,0.1)" : "rgba(255,150,100,0.1)", border: `1px solid ${diff <= 0 ? "rgba(125,206,125,0.3)" : "rgba(255,150,100,0.3)"}`, borderRadius: 10, padding: "10px 14px", fontSize: 14, color: diff <= 0 ? "#7dce7d" : "#f0a070" }}>
+                        {diff <= 0 ? `🎉 Você perdeu ${Math.abs(diff)} kg desde o início!` : `Variação: +${diff} kg — continue firme!`}
+                      </div>;
+                    })()}
+                  </>
+                )}
+              </Card>
+
+              <Card title="❤️ Registrar Pressão Arterial">
+                <div style={{ fontSize: 12, color: "#4a7a4a", marginBottom: 12 }}>Meça sempre sentada, relaxada por 5 min antes.</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8, marginBottom: 12 }}>
+                  <div><label style={{ fontSize: 11, color: "#6a9a6a" }}>Sistólica</label><Input type="number" value={novaPressao.sistolica} onChange={e => setNovaPressao(p => ({ ...p, sistolica: e.target.value }))} placeholder="120" /></div>
+                  <div><label style={{ fontSize: 11, color: "#6a9a6a" }}>Diastólica</label><Input type="number" value={novaPressao.diastolica} onChange={e => setNovaPressao(p => ({ ...p, diastolica: e.target.value }))} placeholder="80" /></div>
+                  <div><label style={{ fontSize: 11, color: "#6a9a6a" }}>Pulso (bpm)</label><Input type="number" value={novaPressao.pulso} onChange={e => setNovaPressao(p => ({ ...p, pulso: e.target.value }))} placeholder="72" /></div>
+                  <div><label style={{ fontSize: 11, color: "#6a9a6a" }}>Data</label><input type="date" value={novaPressao.data || ""} onChange={e => setNovaPressao(p => ({ ...p, data: e.target.value }))} style={{ width: "100%", boxSizing: "border-box", marginTop: 4, background: "rgba(255,255,255,0.07)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 8, padding: "10px 12px", color: "#c8f0c8", fontSize: 12, fontFamily: "Georgia, serif", outline: "none", colorScheme: "dark" }} /></div>
+                </div>
+                <Btn onClick={registrarPressao}>💾 Registrar Pressão</Btn>
+              </Card>
+
+              <Card title="📋 Histórico de Pressão">
+                {pressoes.length === 0 ? <div style={{ color: "#4a7a4a", fontSize: 14, textAlign: "center", padding: 16 }}>Nenhuma medição registrada.</div>
+                  : pressoes.slice(0, 10).map(p => {
+                    const cl = classifPressao(parseInt(p.sistolica), parseInt(p.diastolica));
+                    return (
+                      <div key={p.id} style={{ display: "flex", alignItems: "center", padding: "9px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
+                        <div style={{ flex: 2 }}><div style={{ fontSize: 12, color: "#c8f0c8" }}>{p.data}</div><div style={{ fontSize: 11, color: "#4a7a4a" }}>{p.hora}</div></div>
+                        <div style={{ flex: 2, textAlign: "center" }}><span style={{ fontSize: 15, color: "#7de8ff", fontWeight: "bold" }}>{p.sistolica}/{p.diastolica}</span><span style={{ fontSize: 10, color: "#4a7a4a" }}> mmHg</span></div>
+                        <div style={{ flex: 1, textAlign: "center", fontSize: 12, color: "#a8d0a8" }}>{p.pulso ? `${p.pulso}` : "—"}</div>
+                        <div style={{ flex: 1.5, textAlign: "right" }}><span style={{ fontSize: 11, color: cl.color, background: `${cl.color}18`, padding: "2px 8px", borderRadius: 10 }}>{cl.label}</span></div>
+                      </div>
+                    );
+                  })}
+                <div style={{ marginTop: 12, fontSize: 12, color: "#3a5a3a" }}>
+                  Referência: Ótima &lt;120/80 · Normal 120-129/&lt;80 · Elevada 130-139/80-89 · Alta ≥140/90
+                </div>
+              </Card>
+
+              <Card title="📏 Registrar Medidas">
+                <div style={{ fontSize: 12, color: "#4a7a4a", marginBottom: 12 }}>Pela manhã, em jejum, na mesma posição.</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8, marginBottom: 12 }}>
+                  <div><label style={{ fontSize: 11, color: "#6a9a6a" }}>Peito (cm)</label><Input type="number" value={novasMedidas.peito} onChange={e => setNovasMedidas(m => ({ ...m, peito: e.target.value }))} placeholder="90" /></div>
+                  <div><label style={{ fontSize: 11, color: "#6a9a6a" }}>Cintura (cm)</label><Input type="number" value={novasMedidas.cintura} onChange={e => setNovasMedidas(m => ({ ...m, cintura: e.target.value }))} placeholder="80" /></div>
+                  <div><label style={{ fontSize: 11, color: "#6a9a6a" }}>Quadril (cm)</label><Input type="number" value={novasMedidas.quadril} onChange={e => setNovasMedidas(m => ({ ...m, quadril: e.target.value }))} placeholder="100" /></div>
+                  <div><label style={{ fontSize: 11, color: "#6a9a6a" }}>Data</label><input type="date" value={novasMedidas.data || ""} onChange={e => setNovasMedidas(m => ({ ...m, data: e.target.value }))} style={{ width: "100%", boxSizing: "border-box", marginTop: 4, background: "rgba(255,255,255,0.07)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 8, padding: "10px 12px", color: "#c8f0c8", fontSize: 12, fontFamily: "Georgia, serif", outline: "none", colorScheme: "dark" }} /></div>
+                </div>
+                <Btn onClick={registrarMedidas}>💾 Registrar Medidas</Btn>
+              </Card>
+
+              <Card title="📐 Histórico de Medidas">
+                {medidas.length === 0 ? <div style={{ color: "#4a7a4a", fontSize: 14, textAlign: "center", padding: 16 }}>Nenhuma medida registrada ainda.</div>
+                  : medidas.slice(0, 8).map((m, idx) => {
+                    const prev = medidas[idx + 1];
+                    const diff = campo => { if (!prev || !m[campo] || !prev[campo]) return null; const d = (parseFloat(m[campo]) - parseFloat(prev[campo])).toFixed(1); return { d, color: d <= 0 ? "#7dce7d" : "#ff9a7d", arrow: d <= 0 ? "↓" : "↑" }; };
+                    return (
+                      <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
+                        <span style={{ fontSize: 12, color: "#c8f0c8", flex: 1.5 }}>{m.data}</span>
+                        {["peito", "cintura", "quadril"].map(campo => {
+                          const d = diff(campo);
+                          return (
+                            <div key={campo} style={{ flex: 1, textAlign: campo === "quadril" ? "right" : "center" }}>
+                              <span style={{ fontSize: 14, color: "#7de8ff", fontWeight: "bold" }}>{m[campo] || "—"}</span>
+                              {m[campo] && <span style={{ fontSize: 10, color: "#4a7a4a" }}> cm</span>}
+                              {d && <div style={{ fontSize: 10, color: d.color }}>{d.arrow}{Math.abs(d.d)}</div>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+              </Card>
+
+            </div>
+          );
+        })()}
+
+        {/* ── RECEITAS ── */}
+        {tab === 5 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div style={{ position: "relative" }}>
+              <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#4a7a4a" }}>🔍</span>
+              <input value={buscaReceita} onChange={e => setBuscaReceita(e.target.value)} placeholder="Buscar receitas..."
+                style={{ width: "100%", boxSizing: "border-box", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(125,206,125,0.15)", borderRadius: 10, padding: "10px 12px 10px 36px", color: "#c8f0c8", fontSize: 14, fontFamily: "Georgia, serif", outline: "none" }} />
+            </div>
+            {!buscaReceita.trim() && (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {RECEITAS.map((c, i) => (
+                  <button key={i} onClick={() => setCatReceita(i)} style={{ padding: "6px 14px", borderRadius: 20, border: catReceita === i ? "2px solid #7dce7d" : "1px solid rgba(255,255,255,0.1)", background: catReceita === i ? "rgba(125,206,125,0.15)" : "rgba(255,255,255,0.04)", color: catReceita === i ? "#7dce7d" : "#6a9a6a", cursor: "pointer", fontSize: 12, fontFamily: "Georgia, serif" }}>{c.cat}</button>
+                ))}
+              </div>
+            )}
+            <div>
+              {(buscaReceita.trim() ? receitasFiltradas : RECEITAS[catReceita]?.items || []).map(r => <ReceitaCard key={r.nome} receita={r} />)}
+            </div>
+          </div>
+        )}
+
+        {/* ── COMPRAS ── */}
+        {tab === 6 && (() => {
+          const totalMarcados = Object.values(data.compras_marcadas).filter(Boolean).length;
+          const totalItens = LISTA_COMPRAS.reduce((s, c) => s + c.itens.length, 0);
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+
+              {/* Header com status e botão finalizar */}
+              <Card title="🛒 Status da Compra">
+                {data.ultima_compra && (
+                  <div style={{ background: "rgba(125,206,125,0.08)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontSize: 13, color: "#7dce7d" }}>
+                    ✓ Última compra: <strong>{data.ultima_compra.data}</strong> às {data.ultima_compra.hora} — {data.ultima_compra.qtd} itens
+                  </div>
+                )}
+
+                {/* Barra de progresso da lista */}
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                    <span style={{ fontSize: 13, color: "#a8d0a8" }}>
+                      {totalMarcados === 0 ? "Nenhum item marcado ainda" : `${totalMarcados} de ${totalItens} itens marcados`}
+                    </span>
+                    <span style={{ fontSize: 13, color: "#f0c070" }}>{Math.round((totalMarcados / totalItens) * 100)}%</span>
+                  </div>
+                  <div style={{ background: "rgba(255,255,255,0.08)", borderRadius: 20, height: 10, overflow: "hidden" }}>
+                    <div style={{ width: `${(totalMarcados / totalItens) * 100}%`, height: "100%", background: "linear-gradient(90deg, #2d7a2d, #7dce7d)", borderRadius: 20, transition: "width 0.3s" }} />
+                  </div>
+                </div>
+
+                {/* Botões */}
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  <button
+                    onClick={finalizarCompra}
+                    disabled={totalMarcados === 0}
+                    style={{ background: totalMarcados > 0 ? "linear-gradient(135deg, #2d7a2d, #1a5c1a)" : "rgba(255,255,255,0.04)", border: totalMarcados > 0 ? "1px solid #5ab55a" : "1px solid rgba(255,255,255,0.1)", color: totalMarcados > 0 ? "#b8ffb8" : "#4a6a4a", padding: "10px 18px", borderRadius: 10, cursor: totalMarcados > 0 ? "pointer" : "default", fontSize: 14, fontFamily: "Georgia, serif" }}>
+                    ✅ Finalizar Compra ({totalMarcados} itens)
+                  </button>
+                  {totalMarcados > 0 && (
+                    <Btn small variant="secondary" onClick={limparCompras}>🗑 Limpar marcações</Btn>
+                  )}
+                </div>
+
+                {totalMarcados > 0 && (
+                  <div style={{ marginTop: 10, fontSize: 12, color: "#4a6a4a", fontStyle: "italic" }}>
+                    💡 "Finalizar Compra" salva o histórico e limpa a lista para o próximo mês.
+                  </div>
+                )}
+              </Card>
+
+              {/* Histórico de compras */}
+              {(data.historico_compras || []).length > 0 && (
+                <Card title="📅 Histórico de Compras">
+                  {(data.historico_compras || []).map(h => (
+                    <div key={h.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                      <div>
+                        <span style={{ fontSize: 13, color: "#c8f0c8" }}>{h.data}</span>
+                        <span style={{ fontSize: 12, color: "#4a7a4a", marginLeft: 8 }}>{h.hora}</span>
+                      </div>
+                      <span style={{ fontSize: 13, color: "#7dce7d" }}>{h.qtd} itens comprados</span>
+                    </div>
+                  ))}
+                </Card>
+              )}
+
+              {/* Lista de itens */}
+              {LISTA_COMPRAS.map(({ cat, itens }) => (
+                <Card key={cat} title={cat}>
+                  {itens.map(item => {
+                    const key = `${cat}||${item}`;
+                    const marcado = !!data.compras_marcadas[key];
+                    return (
+                      <div key={item} onClick={() => toggleCompra(cat, item)}
+                        style={{ display: "flex", alignItems: "center", gap: 12, padding: "9px 0", borderBottom: "1px solid rgba(255,255,255,0.04)", cursor: "pointer", opacity: marcado ? 0.45 : 1 }}>
+                        <div style={{ width: 22, height: 22, borderRadius: 6, border: `2px solid ${marcado ? "#5ab55a" : "#3a7a3a"}`, background: marcado ? "#3a7a3a" : "transparent", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, color: "#b8ffb8", flexShrink: 0, transition: "all 0.2s" }}>{marcado ? "✓" : ""}</div>
+                        <span style={{ fontSize: 13, color: marcado ? "#4a7a4a" : "#a8d0a8", textDecoration: marcado ? "line-through" : "none" }}>{item}</span>
+                      </div>
+                    );
+                  })}
+                </Card>
+              ))}
+            </div>
+          );
+        })()}
+
+        {/* ── PROGRESSO ── */}
+        {tab === 8 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <Card title="🏅 Estatísticas Gerais">
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <MiniStat icon="🍽️" label="Refeições registradas" value={data.refeicoes.length} />
+                <MiniStat icon="📊" label="Registros de peso" value={registros_peso.length} />
+                <MiniStat icon="❤️" label="Medições de pressão" value={(data.pressao || []).length} />
+                <MiniStat icon="📏" label="Registros de medidas" value={(data.medidas || []).length} />
+                <MiniStat icon="✅" label="Hábitos hoje" value={Object.values(data.habitos).filter(Boolean).length + "/4"} />
+                <MiniStat icon="📝" label="Anotações" value={(data.anotacoes || []).length} />
+              </div>
+            </Card>
+            <Card title="🎯 Marcos da Jornada">
+              {[["Início da jornada", "Fevereiro 2026"], ["Meta de peso", `${data.profile.peso_meta || 70} kg`], ["Peso atual", data.profile.peso_atual ? `${data.profile.peso_atual} kg` : "—"], ["A perder", data.profile.peso_atual && data.profile.peso_meta ? `${(parseFloat(data.profile.peso_atual) - parseFloat(data.profile.peso_meta)).toFixed(1)} kg` : "—"]].map(([l, v]) => (
+                <div key={l} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <span style={{ color: "#6a9a6a", fontSize: 13 }}>{l}</span>
+                  <span style={{ color: "#c8f0c8", fontSize: 14, fontWeight: "bold" }}>{v}</span>
+                </div>
+              ))}
+            </Card>
+            <Card title="📸 Dica de Progresso">
+              <div style={{ fontSize: 13, color: "#8ab08a", lineHeight: 1.7 }}>
+                Tire uma foto de frente, lado e costas ANTES de começar. Repita com 30, 60 e 90 dias. A câmera vai mostrar o que a balança esconde — e será sua maior fonte de motivação! A balança não mostra quando você está perdendo gordura e ganhando músculo ao mesmo tempo.
+              </div>
+            </Card>
+            <Card title="⚖️ Regra do 80/20">
+              <div style={{ fontSize: 13, color: "#8ab08a", lineHeight: 1.7 }}>
+                Perfeição não é o objetivo — <strong style={{ color: "#7dce7d" }}>consistência sim</strong>. 80% do tempo fazendo escolhas inteligentes e 20% vivendo sem culpa. Uma milanesa ocasional, um refri numa celebração, um bolo num aniversário — nada disso destrói o progresso. O problema é o consumo diário e repetido.
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {/* ── METAS ── */}
+        {tab === 7 && (() => {
+          const pesoAtual = parseFloat(data.profile.peso_atual) || 103;
+          const pesoInicio = 103;
+          const pesoFinal = 65;
+          const totalPerder = pesoInicio - pesoFinal;
+          const perdido = Math.max(0, pesoInicio - pesoAtual);
+          const pct = Math.min(100, Math.round((perdido / totalPerder) * 100));
+
+          const metaAtual = MARCOS_META.slice().reverse().find(m => pesoAtual <= m.peso + 0.4) || MARCOS_META[MARCOS_META.length - 1];
+          const proxMeta = MARCOS_META.find(m => m.peso < pesoAtual);
+
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+
+              {/* Progresso geral */}
+              <Card title="🎯 Jornada de Claudia — 103 kg → 65 kg">
+                <div style={{ textAlign: "center", marginBottom: 16 }}>
+                  <div style={{ fontSize: 42, marginBottom: 4 }}>
+                    {pct >= 100 ? "🏆" : pct >= 75 ? "🔥" : pct >= 50 ? "💪" : pct >= 25 ? "🌱" : "🚀"}
+                  </div>
+                  <div style={{ fontSize: 28, fontWeight: "bold", color: "#7dce7d" }}>{pct}%</div>
+                  <div style={{ fontSize: 13, color: "#6a9a6a" }}>da jornada completa</div>
+                  {perdido > 0 && <div style={{ fontSize: 14, color: "#f0c070", marginTop: 6 }}>🎉 {perdido.toFixed(1)} kg eliminados!</div>}
+                </div>
+
+                {/* Barra de progresso */}
+                <div style={{ position: "relative", marginBottom: 20 }}>
+                  <div style={{ background: "rgba(255,255,255,0.08)", borderRadius: 20, height: 18, overflow: "hidden" }}>
+                    <div style={{ width: `${pct}%`, height: "100%", background: "linear-gradient(90deg, #2d7a2d, #7dce7d)", borderRadius: 20, transition: "width 0.6s", position: "relative" }}>
+                      {pct > 5 && <span style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", fontSize: 10, color: "#b8ffb8" }}>{pct}%</span>}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
+                    <span style={{ fontSize: 11, color: "#6a9a6a" }}>103 kg</span>
+                    <span style={{ fontSize: 11, color: "#ff9a7d" }}>65 kg ⭐</span>
+                  </div>
+                </div>
+
+                {/* Peso atual vs próxima meta */}
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div style={{ background: "rgba(125,206,125,0.08)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 10, padding: "12px", textAlign: "center" }}>
+                    <div style={{ fontSize: 11, color: "#4a7a4a", marginBottom: 4 }}>Peso Atual</div>
+                    <div style={{ fontSize: 22, fontWeight: "bold", color: "#7dce7d" }}>{pesoAtual} kg</div>
+                  </div>
+                  {proxMeta && (
+                    <div style={{ background: `${proxMeta.cor}11`, border: `1px solid ${proxMeta.cor}44`, borderRadius: 10, padding: "12px", textAlign: "center" }}>
+                      <div style={{ fontSize: 11, color: "#4a7a4a", marginBottom: 4 }}>Próxima Meta</div>
+                      <div style={{ fontSize: 22, fontWeight: "bold", color: proxMeta.cor }}>{proxMeta.peso} kg</div>
+                      <div style={{ fontSize: 11, color: "#5a7a5a" }}>faltam {(pesoAtual - proxMeta.peso).toFixed(1)} kg</div>
+                    </div>
+                  )}
+                </div>
+              </Card>
+
+              {/* Marcos */}
+              <Card title="📍 Marcos da Jornada">
+                {MARCOS_META.map((m, i) => {
+                  const atingida = pesoAtual <= m.peso + 0.4 && (i === 0 || pesoAtual < MARCOS_META[i - 1].peso);
+                  const superada = pesoAtual < m.peso - 0.4;
+                  const eAtual = !superada && pesoAtual <= m.peso + 4 && (i === 0 || pesoAtual >= m.peso - 4);
+                  return (
+                    <div key={m.marco} style={{ display: "flex", alignItems: "center", gap: 14, padding: "12px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                      <div style={{ width: 36, height: 36, borderRadius: "50%", background: superada ? `${m.cor}33` : eAtual ? `${m.cor}22` : "rgba(255,255,255,0.04)", border: superada ? `2px solid ${m.cor}` : eAtual ? `2px dashed ${m.cor}` : "2px solid rgba(255,255,255,0.1)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, flexShrink: 0 }}>
+                        {superada ? "✓" : eAtual ? "→" : "○"}
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                          <span style={{ fontSize: 14, color: superada ? m.cor : eAtual ? "#c8f0c8" : "#6a7a6a", fontWeight: superada || eAtual ? "bold" : "normal" }}>{m.marco}</span>
+                          <span style={{ fontSize: 15, color: superada ? m.cor : "#6a7a6a", fontWeight: "bold" }}>{m.peso} kg</span>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 2 }}>
+                          <span style={{ fontSize: 11, color: "#4a6a4a" }}>{m.data}</span>
+                          {superada && <span style={{ fontSize: 11, color: m.cor, background: `${m.cor}18`, padding: "1px 8px", borderRadius: 10 }}>✓ Atingida!</span>}
+                          {eAtual && i > 0 && <span style={{ fontSize: 11, color: "#f0c070", background: "rgba(240,192,112,0.15)", padding: "1px 8px", borderRadius: 10 }}>Em andamento</span>}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </Card>
+
+              {/* Registrar peso rápido */}
+              <Card title="⚖️ Atualizar Peso Agora">
+                <div style={{ display: "flex", gap: 10 }}>
+                  <Input type="number" value={novoPeso.valor || ""} onChange={e => setNovoPeso(p => ({ ...p, valor: e.target.value }))} placeholder="Peso atual em kg, ex: 101.5" />
+                  <Btn onClick={registrarPeso}>Salvar</Btn>
+                </div>
+                {data.registros_peso && data.registros_peso.length > 0 && (
+                  <div style={{ marginTop: 10, fontSize: 12, color: "#4a7a4a" }}>
+                    Último registro: {data.registros_peso[0].peso} kg em {data.registros_peso[0].data}
+                  </div>
+                )}
+              </Card>
+
+              {/* Ritmo */}
+              <Card title="📈 Ritmo Saudável">
+                <div style={{ fontSize: 13, color: "#8ab08a", lineHeight: 1.8 }}>
+                  <div style={{ display: "flex", gap: 12, padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                    <span style={{ color: "#7dce7d", minWidth: 20 }}>→</span>
+                    <span>Ritmo ideal: <strong style={{ color: "#c8f0c8" }}>0,5 a 1 kg por semana</strong></span>
+                  </div>
+                  <div style={{ display: "flex", gap: 12, padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                    <span style={{ color: "#7dce7d", minWidth: 20 }}>→</span>
+                    <span>Treino de força <strong style={{ color: "#c8f0c8" }}>3x por semana</strong> — preservar massa magra é prioridade</span>
+                  </div>
+                  <div style={{ display: "flex", gap: 12, padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                    <span style={{ color: "#7dce7d", minWidth: 20 }}>→</span>
+                    <span>O peso é um guia, mas a <strong style={{ color: "#c8f0c8" }}>composição corporal</strong> é o que importa</span>
+                  </div>
+                  <div style={{ display: "flex", gap: 12, padding: "6px 0" }}>
+                    <span style={{ color: "#f0c070", minWidth: 20 }}>🎉</span>
+                    <span>Cada meta atingida <strong style={{ color: "#f0c070" }}>merece uma celebração!</strong></span>
+                  </div>
+                </div>
+                <div style={{ marginTop: 14, background: "rgba(125,206,125,0.08)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 10, padding: "12px 14px", fontSize: 14, color: "#7dce7d", textAlign: "center", fontStyle: "italic" }}>
+                  💪 Você já fez isso antes. Vai fazer de novo.
+                </div>
+              </Card>
+
+            </div>
+          );
+        })()}
+
+        {/* ── BACKUP ── */}
+        {tab === 10 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+
+            <Card title="☁️ Sincronização na Nuvem (Firebase)">
+              <div style={{ fontSize: 13, color: "#8ab08a", lineHeight: 1.7, marginBottom: 12 }}>
+                Para nunca mais perder dados no iPhone, configure o Firebase. Seus dados ficam salvos na nuvem automaticamente e acessíveis em qualquer dispositivo.
+              </div>
+              <div style={{ background: "rgba(125,206,125,0.07)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 10, padding: "12px 14px", marginBottom: 14 }}>
+                <div style={{ fontSize: 12, color: "#5ab55a", fontWeight: "bold", marginBottom: 8 }}>📋 Como configurar (gratuito):</div>
+                {[
+                  "Acesse console.firebase.google.com e crie o projeto "VitaTrack"",
+                  "Em Authentication → Primeiros passos → ative o provedor Google",
+                  "Clique no ícone </> (Web) para registrar o app e copie o firebaseConfig",
+                  "Em Firestore Database → Criar banco de dados → modo produção",
+                  "No código do app, substitua os valores COLE_AQUI pelo seu firebaseConfig",
+                  "Recarregue o app e use o botão 🔐 Login Google para entrar",
+                ].map((step, i) => (
+                  <div key={i} style={{ display: "flex", gap: 10, padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
+                    <span style={{ color: "#f0c070", minWidth: 18, fontSize: 12 }}>{i+1}.</span>
+                    <span style={{ fontSize: 12, color: "#8ab08a" }}>{step}</span>
+                  </div>
+                ))}
+              </div>
+              <div style={{ fontSize: 12, color: "#4a6a4a", fontStyle: "italic" }}>
+                💡 Enquanto não configurar, use o backup manual abaixo — exporte toda semana!
+              </div>
+            </Card>
+
+            {backupMsg && (
+              <div style={{ background: backupMsg.startsWith("✅") ? "rgba(125,206,125,0.15)" : "rgba(255,100,80,0.15)", border: `1px solid ${backupMsg.startsWith("✅") ? "rgba(125,206,125,0.4)" : "rgba(255,100,80,0.4)"}`, borderRadius: 12, padding: "12px 16px", fontSize: 14, color: backupMsg.startsWith("✅") ? "#7dce7d" : "#ff9a7d", textAlign: "center" }}>
+                {backupMsg}
+              </div>
+            )}
+
+            <Card title="📤 Exportar Backup">
+              <div style={{ fontSize: 13, color: "#8ab08a", lineHeight: 1.7, marginBottom: 12 }}>
+                Salva todos os seus dados num arquivo <strong style={{ color: "#c8f0c8" }}>.json</strong>. Guarde no iCloud, Google Drive ou e-mail para você mesma.
+              </div>
+
+              <div style={{ background: "rgba(125,206,125,0.06)", border: "1px solid rgba(125,206,125,0.15)", borderRadius: 10, padding: "12px 14px", marginBottom: 12 }}>
+                <div style={{ fontSize: 12, color: "#5ab55a", marginBottom: 6 }}>O backup inclui:</div>
+                {["⚖️ Peso", "❤️ Pressão arterial", "📏 Medidas corporais", "🍽️ Refeições", "✅ Hábitos", "📝 Anotações", "🛒 Lista de compras", "👤 Perfil"].map((item, i) => (
+                  <div key={i} style={{ fontSize: 13, color: "#7aaa7a", padding: "2px 0" }}>{item}</div>
+                ))}
+              </div>
+
+              <div style={{ background: "rgba(255,200,80,0.08)", border: "1px solid rgba(255,200,80,0.25)", borderRadius: 10, padding: "12px 14px", marginBottom: 14 }}>
+                <div style={{ fontSize: 12, color: "#f0c070", marginBottom: 6, fontWeight: "bold" }}>📱 No iPhone (Safari):</div>
+                <div style={{ fontSize: 12, color: "#c0a870", lineHeight: 1.7 }}>
+                  1. Toque em <strong>📤 Exportar</strong> abaixo<br/>
+                  2. O Safari vai abrir o arquivo — toque no <strong>ícone de compartilhar ↑</strong><br/>
+                  3. Escolha <strong>"Salvar em Arquivos"</strong> → iCloud Drive<br/>
+                  <br/>
+                  Ou use o botão <strong>📋 Copiar</strong> e cole num e-mail para você mesma.
+                </div>
+              </div>
+
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                <Btn onClick={exportarBackup}>📤 Exportar</Btn>
+                <Btn variant="secondary" onClick={copiarBackup}>📋 Copiar JSON</Btn>
+              </div>
+            </Card>
+
+            <Card title="📥 Restaurar Backup">
+              <div style={{ fontSize: 13, color: "#8ab08a", lineHeight: 1.7, marginBottom: 12 }}>
+                Restaura dados de um backup salvo. <strong style={{ color: "#ff9a7d" }}>Atenção:</strong> os dados atuais serão substituídos.
+              </div>
+              <div style={{ background: "rgba(255,150,80,0.06)", border: "1px solid rgba(255,150,80,0.2)", borderRadius: 10, padding: "10px 14px", marginBottom: 14, fontSize: 13, color: "#c0a080" }}>
+                ⚠️ Faça um export antes de importar para não perder dados atuais!
+              </div>
+
+              {/* Opção 1: arquivo */}
+              <div style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 12, color: "#5ab55a", marginBottom: 8 }}>📂 Opção 1 — Selecionar arquivo (Android / PC)</div>
+                <label style={{ display: "inline-block", background: "linear-gradient(135deg, #2d5a2d, #1a401a)", border: "1px solid #3a7a3a", color: "#b8ffb8", padding: "10px 20px", borderRadius: 10, cursor: "pointer", fontSize: 14, fontFamily: "Georgia, serif" }}>
+                  📥 Selecionar Arquivo .json
+                  <input type="file" accept=".json" onChange={importarBackup} style={{ display: "none" }} />
+                </label>
+              </div>
+
+              {/* Divisor */}
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
+                <div style={{ flex: 1, height: 1, background: "rgba(255,255,255,0.08)" }} />
+                <span style={{ fontSize: 12, color: "#4a6a4a" }}>ou</span>
+                <div style={{ flex: 1, height: 1, background: "rgba(255,255,255,0.08)" }} />
+              </div>
+
+              {/* Opção 2: colar JSON */}
+              <div>
+                <div style={{ fontSize: 12, color: "#5ab55a", marginBottom: 8 }}>📋 Opção 2 — Colar JSON (iPhone)</div>
+                <div style={{ fontSize: 12, color: "#6a8a6a", marginBottom: 10, lineHeight: 1.6 }}>
+                  Copie o JSON do backup (e-mail, Notas, etc.) e cole abaixo:
+                </div>
+                {!mostrarColar ? (
+                  <Btn variant="secondary" onClick={() => setMostrarColar(true)}>📋 Colar JSON do Backup</Btn>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <textarea
+                      value={jsonColado}
+                      onChange={e => setJsonColado(e.target.value)}
+                      placeholder='Cole aqui o conteúdo do arquivo de backup (começa com { e termina com })'
+                      rows={6}
+                      style={{ width: "100%", boxSizing: "border-box", background: "rgba(255,255,255,0.07)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 8, padding: "10px 12px", color: "#c8f0c8", fontSize: 12, fontFamily: "monospace", outline: "none", resize: "vertical", lineHeight: 1.5 }}
+                    />
+                    <div style={{ display: "flex", gap: 10 }}>
+                      <Btn onClick={restaurarDoTexto}>✅ Restaurar do JSON Colado</Btn>
+                      <Btn variant="secondary" onClick={() => { setMostrarColar(false); setJsonColado(""); }}>Cancelar</Btn>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </Card>
+
+            <Card title="📊 Resumo dos Dados Atuais">
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <MiniStat icon="⚖️" label="Registros de peso" value={(data.registros_peso || []).length} />
+                <MiniStat icon="❤️" label="Pressão arterial" value={(data.pressao || []).length} />
+                <MiniStat icon="📏" label="Medidas corporais" value={(data.medidas || []).length} />
+                <MiniStat icon="🍽️" label="Refeições" value={(data.refeicoes || []).length} />
+                <MiniStat icon="📝" label="Anotações" value={(data.anotacoes || []).length} />
+                <MiniStat icon="🛒" label="Itens compras" value={Object.values(data.compras_marcadas || {}).filter(Boolean).length} />
+              </div>
+            </Card>
+
+            <Card title="🗑️ Apagar Todos os Dados" accent="rgba(255,80,60,0.25)">
+              <div style={{ fontSize: 13, color: "#8a7a7a", lineHeight: 1.7, marginBottom: 14 }}>
+                Remove permanentemente todos os dados registrados. <strong style={{ color: "#ff9a7d" }}>Irreversível</strong> — exporte um backup antes!
+              </div>
+              <button onClick={limparTodosDados} style={{ background: "rgba(200,60,40,0.15)", border: "1px solid rgba(200,60,40,0.4)", color: "#ff9a7d", padding: "10px 20px", borderRadius: 10, cursor: "pointer", fontSize: 14, fontFamily: "Georgia, serif" }}>
+                🗑️ Apagar Todos os Dados
+              </button>
+            </Card>
+
+            <Card title="💡 Dicas de Backup">
+              {["Faça backup ao menos 1x por semana para não perder dados.", "Salve no Google Drive ou iCloud para acesso de qualquer dispositivo.", "Dê nomes claros aos arquivos: vitatrack_backup_02-03-2026.json", "Se trocar de dispositivo, exporte aqui e importe no novo aparelho.", "⚠️ O Safari no iPhone pode limpar o cache automaticamente — configure o Firebase ou faça backup semanal!"].map((d, i) => (
+                <div key={i} style={{ display: "flex", gap: 10, padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <span style={{ color: "#7dce7d" }}>→</span>
+                  <span style={{ fontSize: 13, color: "#8ab08a" }}>{d}</span>
+                </div>
+              ))}
+            </Card>
+          </div>
+        )}
+
+        {/* ── ANOTAÇÕES ── */}
+        {tab === 9 && (() => {
+          const anotacoes = data.anotacoes || [];
+          const filtradas = buscaAnotacao.trim()
+            ? anotacoes.filter(a => a.titulo?.toLowerCase().includes(buscaAnotacao.toLowerCase()) || a.conteudo?.toLowerCase().includes(buscaAnotacao.toLowerCase()) || a.tag?.toLowerCase().includes(buscaAnotacao.toLowerCase()))
+            : anotacoes;
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <Card title="✏️ Nova Anotação">
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 12, color: "#6a9a6a" }}>Categoria</label>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                      {TAGS.map(t => <button key={t} onClick={() => setNovaAnotacao(a => ({ ...a, tag: t }))} style={{ padding: "5px 12px", borderRadius: 20, cursor: "pointer", fontSize: 12, border: novaAnotacao.tag === t ? `2px solid ${TAG_COLORS[t]}` : "1px solid rgba(255,255,255,0.1)", background: novaAnotacao.tag === t ? `${TAG_COLORS[t]}22` : "rgba(255,255,255,0.04)", color: novaAnotacao.tag === t ? TAG_COLORS[t] : "#6a9a6a" }}>{t}</button>)}
+                    </div>
+                  </div>
+                  <div><label style={{ fontSize: 12, color: "#6a9a6a" }}>Título (opcional)</label><Input value={novaAnotacao.titulo} onChange={e => setNovaAnotacao(a => ({ ...a, titulo: e.target.value }))} placeholder="Ex: Dica sobre proteínas" /></div>
+                  <div>
+                    <label style={{ fontSize: 12, color: "#6a9a6a" }}>Anotação *</label>
+                    <textarea value={novaAnotacao.conteudo} onChange={e => setNovaAnotacao(a => ({ ...a, conteudo: e.target.value }))} placeholder="Cole aqui a dica da IA, receita, reflexão..." rows={5}
+                      style={{ width: "100%", boxSizing: "border-box", marginTop: 4, background: "rgba(255,255,255,0.07)", border: "1px solid rgba(125,206,125,0.2)", borderRadius: 8, padding: "10px 12px", color: "#c8f0c8", fontSize: 14, fontFamily: "Georgia, serif", outline: "none", resize: "vertical", lineHeight: 1.6 }} />
+                  </div>
+                  <Btn onClick={adicionarAnotacao}>💾 Salvar Anotação</Btn>
+                </div>
+              </Card>
+              {anotacoes.length > 0 && (
+                <div style={{ position: "relative" }}>
+                  <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#4a7a4a" }}>🔍</span>
+                  <input value={buscaAnotacao} onChange={e => setBuscaAnotacao(e.target.value)} placeholder="Buscar nas anotações..."
+                    style={{ width: "100%", boxSizing: "border-box", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(125,206,125,0.15)", borderRadius: 10, padding: "10px 12px 10px 36px", color: "#c8f0c8", fontSize: 14, fontFamily: "Georgia, serif", outline: "none" }} />
+                </div>
+              )}
+              {anotacoes.length === 0 ? (
+                <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(125,206,125,0.08)", borderRadius: 16, padding: 32, textAlign: "center" }}>
+                  <div style={{ fontSize: 40, marginBottom: 12 }}>📝</div>
+                  <div style={{ color: "#4a7a4a", fontSize: 14 }}>Guarde aqui dicas das suas conversas com a IA!</div>
+                </div>
+              ) : filtradas.length === 0 ? <div style={{ color: "#4a7a4a", fontSize: 14, textAlign: "center", padding: 20 }}>Nada encontrado.</div>
+                : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ fontSize: 12, color: "#4a7a4a" }}>{filtradas.length} anotaç{filtradas.length === 1 ? "ão" : "ões"}</div>
+                    {filtradas.map(a => {
+                      const expanded = anotacaoExpandida === a.id;
+                      const cor = TAG_COLORS[a.tag] || "#aaaaaa";
+                      return (
+                        <div key={a.id} onClick={() => setAnotacaoExpandida(expanded ? null : a.id)}
+                          style={{ background: "rgba(255,255,255,0.04)", border: `1px solid ${cor}22`, borderLeft: `3px solid ${cor}`, borderRadius: "0 12px 12px 0", padding: "14px 16px", cursor: "pointer" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ display: "flex", gap: 8, marginBottom: 6, flexWrap: "wrap", alignItems: "center" }}>
+                                <span style={{ fontSize: 11, color: cor, background: `${cor}18`, padding: "2px 8px", borderRadius: 10 }}>{a.tag}</span>
+                                <span style={{ fontSize: 11, color: "#3a5a3a" }}>{a.data}{a.hora ? ` · ${a.hora}` : ""}</span>
+                              </div>
+                              {a.titulo && <div style={{ fontSize: 14, color: "#c8f0c8", fontWeight: "bold", marginBottom: 4 }}>{a.titulo}</div>}
+                              <div style={{ fontSize: 13, color: "#8ab08a", lineHeight: 1.5, overflow: "hidden", maxHeight: expanded ? "none" : "3.6em", whiteSpace: expanded ? "pre-wrap" : "normal" }}>{a.conteudo}</div>
+                              {!expanded && a.conteudo.length > 120 && <div style={{ fontSize: 12, color: "#4a7a4a", marginTop: 4 }}>Toque para ver mais…</div>}
+                            </div>
+                            <button onClick={e => { e.stopPropagation(); const novo = (data.anotacoes || []).filter(x => x.id !== a.id); update({ anotacoes: novo }); if (anotacaoExpandida === a.id) setAnotacaoExpandida(null); }}
+                              style={{ background: "none", border: "none", color: "#3a5a3a", cursor: "pointer", fontSize: 15, paddingLeft: 12, flexShrink: 0 }}>🗑️</button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+            </div>
+          );
+        })()}
+
+      </div>
+    </div>
+  );
+}
+
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(React.createElement(App));
+  </script>
+</body>
+</html>
